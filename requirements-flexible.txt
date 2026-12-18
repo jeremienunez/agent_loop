@@ -93,7 +93,6 @@ nltk>=3.8.0
 pyyaml>=6.0
 toml>=0.10.2
 aiofiles>=23.0.0
-orjson>=3.9.0  # Fast JSON serialization
 
 # Async utilities
 anyio>=4.0.0
@@ -127,7 +126,6 @@ opentelemetry-instrumentation-httpx>=0.45b0
 # Additional Security
 cryptography>=42.0.0
 passlib[bcrypt]>=1.7.4
-python-jose[cryptography]>=3.3.0
 email-validator>=2.1.0
 
 # Prefect for orchestration (mentioned in CLAUDE.md)
