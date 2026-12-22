@@ -3,7 +3,8 @@
 
 # Set environment variables
 export PYTHONPATH=/home/jerem/agent_loop:$PYTHONPATH
-export HF_TOKEN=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
+: "${HF_TOKEN:?Définis HF_TOKEN dans ton environnement avant de lancer ce script}"
+export HF_TOKEN
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 # Activate virtual environment

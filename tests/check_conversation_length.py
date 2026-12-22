@@ -3,6 +3,7 @@
 
 from datasets import load_dataset
 import json
+import os
 from transformers import AutoTokenizer
 from pathlib import Path
 import numpy as np
@@ -11,7 +12,7 @@ import numpy as np
 print("Loading tokenizer...")
 tokenizer = AutoTokenizer.from_pretrained(
     "/media/jerem/jeux&travail/ml_models/hub/models--google--gemma-3n-e4b/snapshots/af70430f84ea4d7ac191aaa2bd8e14d2a5e8f6ee",
-    token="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"
+    token=os.environ["HF_TOKEN"]
 )
 
 # Load a sample of the dataset

@@ -7,7 +7,8 @@ echo "================================================"
 
 # Variables d'environnement critiques
 export PYTHONPATH=/home/jerem/agent_loop:$PYTHONPATH
-export HF_TOKEN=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
+: "${HF_TOKEN:?Définis HF_TOKEN dans ton environnement avant de lancer ce script}"
+export HF_TOKEN
 
 # Utiliser les caches SSD pour tout
 export HF_HOME=/media/jerem/641C8D6C1C8D3A56/hf_cache
