@@ -256,7 +256,7 @@ jobs:
           RUNNER_OS: Linux
         run: |
           export PYTHONPATH="${PYTHONPATH}:${GITHUB_WORKSPACE}"
-          pytest tests/test_latex_ci_integration.py -v --tb=short -m "not slow"
+          pytest tests/test_latex_ci_integration.py -v --tb=short
       
       - name: Test GitHub Actions workflow validation
         run: |
