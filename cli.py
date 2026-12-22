@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import typer
+import uvicorn
 
 # Setup logging
 logging.basicConfig(
@@ -92,17 +93,16 @@ def serve(
     log_dir = PROJECT_ROOT / "models" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     
-    cmd = [sys.executable, "-m", "uvicorn", app_path, "--host", host, "--port", str(port)]
-    
-    if reload:
-        cmd.append("--reload")
-    
-    if workers > 1 and not reload:
-        cmd.extend(["--workers", str(workers)])
-    
     typer.echo(f"Starting server at http://{host}:{port}")
     typer.echo(f"Logs will be stored in: {log_dir}")
-    subprocess.run(cmd, check=True)
+    # In this process, not a child one: stopping the command stops the server
+    uvicorn.run(
+        app_path,
+        host=host,
+        port=port,
+        reload=reload,
+        workers=workers if workers > 1 and not reload else None
+    )
 
 
 @app.command()
