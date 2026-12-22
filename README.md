@@ -2,11 +2,10 @@
   
   # 🤖 Agent Loop - Autonomous LLM Training & Inference Platform
 
-  > **Production-ready MLOps platform** for training, deploying, and continuously improving autonomous agents powered by **Gemma 3N**.
+  > **Alpha.** A platform to serve, monitor and fine-tune agents powered by **Gemma 3N**. The API, the CLI and the agent run and are tested; [the unfinished parts are listed](#-status-what-works-and-what-does-not).
 
-  [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-  [![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-green.svg)](https://fastapi.tiangolo.com/)
-  [![Docker](https://img.shields.io/badge/docker-ready-blue.svg)](https://www.docker.com/)
+  [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+  [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green.svg)](https://fastapi.tiangolo.com/)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 </div>
 
@@ -24,6 +23,7 @@
 |---------|-------------|----------|
 | **Getting Started** | | |
 | [🎯 Overview](#-overview) | High-level project introduction | README.md |
+| [✅ Status](#-status-what-works-and-what-does-not) | What works, what does not | README.md |
 | [🚀 Quick Start](#-quick-start) | Getting started guide | README.md |
 | [📁 Project Structure](#-project-structure) | Directory organization | README.md |
 | **Development** | | |
@@ -48,23 +48,21 @@
 |---------|-------------|----------|
 | **Primary Context** | | |
 | [CLAUDE.md](CLAUDE.md) | ⚡ **MAIN INSTRUCTIONS** - Start here | Root |
-| [Project Structure](docs/contexte*important<THINK>/PROJECT_STRUCTURE.md) | Directory architecture | External |
-| [Training Context](docs/contexte*important<THINK>/CONTEXT_TRAINING.md) | Training specifics | External |
+| [Project Structure](docs/contexte*important<think>/PROJECT_STRUCTURE.md) | Directory architecture | External |
+| [Training Context](docs/contexte*important<think>/CONTEXT_TRAINING.md) | Training specifics | External |
 | **Agent Configuration** | | |
 | [Agent Orchestrator](.claude/agents/agent-orchestrator.md) | Main coordinator | External |
 | [Specialized Agents](.claude/agents/) | All agent configs | Directory |
 | [Coordination Matrix](.claude/agents/AGENT_COORDINATION_MATRIX.md) | Agent interactions | External |
-| [Inter-Agent Protocol](.claude/agents/INTER_AGENT_PROTOCOL.md) | Communication rules | External |
 | **Rules & Constraints** | | |
 | [Critical Rules](CLAUDE.md#critical-rules---no-errors-allowed-memorize) | ⚠️ <think>Must-follow <think> | CLAUDE.md |
 | [Import Patterns](CLAUDE.md#import-pattern) | Code conventions | CLAUDE.md |
-| [XML Rules](docs/rules/) | Structured rule files | Directory |
-| [File Monitoring](.claude/rules/file_monitoring_strict.md) | File system rules | External |
+| [XML Rules](docs/claude'srules/) | Structured rule files | Directory |
 | **Technical References** | | |
 | [Architecture Diagrams](#-architecture-overview) | Mermaid diagrams | README.md |
 | [API Endpoints](#health-endpoints) | Technical endpoints | README.md |
-| [System Prompts](prompts/system_prompt.txt) | LLM instructions | External |
-| [Context Reports](docs/contexte*important<THINK>/) | Analysis reports | Directory |
+| [System Prompts](agent/prompts/system_prompt.txt) | LLM instructions | External |
+| [Context Reports](docs/contexte*important<think>/) | Analysis reports | Directory |
 
 ### 🔧 Technical References
 | Topic | Audience | Location |
@@ -94,8 +92,7 @@
 │   ├── agents/                         # Specialized agents
 │   ├── rules/                          # Agent rules
 │   └── commands/                       # Agent commands
-├── docs/contexte*important<THINK>/     # Machine context ⚠️
-├── docs/rules/                         # XML rule files
+├── docs/contexte*important<think>/     # Machine context ⚠️
 ├── docs/claude'srules/                 # Claude-specific rules
 ├── prompts/                            # System prompts
 └── agent/prompts/                      # Agent prompts
@@ -105,7 +102,7 @@
 
 **⚡ MUST READ FIRST:**
 1. `CLAUDE.md` - Complete project context and rules
-2. `docs/contexte*important<THINK>/PROJECT_STRUCTURE.md` - Directory layout
+2. `docs/contexte*important<think>/PROJECT_STRUCTURE.md` - Directory layout
 3. `.claude/agents/agent-orchestrator.md` - Coordination instructions
 
 **⚠️ CRITICAL PATHS TO MEMORIZE:**
@@ -124,25 +121,33 @@
 
 ## 🎯 Overview
 
-**Agent Loop** is a comprehensive MLOps platform that implements a closed training loop for autonomous agents:
+**Agent Loop** aims at a closed training loop for autonomous agents:
 
 1. **🎓 Train** → Fine-tune Gemma 3N models with QLoRA on curated datasets
 2. **🚀 Deploy** → Serve models via FastAPI with async architecture  
 3. **📊 Monitor** → Track performance with Prometheus & Grafana
 4. **🔄 Iterate** → Collect interaction logs and retrain continuously
 
-### Key Features
+## ✅ Status: what works and what does not
 
-- **🧠 Advanced Model Architecture**: Gemma 3N with XNet heads, LoRA adapters, and GroupThink decoding
-- **⚡ Production-Ready API**: Async FastAPI with health checks, metrics, and security
-- **🏗️ Infrastructure as Code**: Complete Terraform + Ansible deployment
-- **📈 Full Observability**: Structured logging, Prometheus metrics, Grafana dashboards
-- **🔒 Security First**: JWT authentication, input validation, sandboxed execution
-- **🐳 Container Native**: Multi-stage Docker builds with optimization
+| Part | State |
+|------|-------|
+| **Install, CLI, API** | Works without a GPU. Installed, started and called in CI on every pull request |
+| **Agent** (`/agents/run`, `/agents/run-agent`) | Works: calls Ollama, opens the page an instruction asks for and gives it to the model |
+| **GroupThink** | Works: several runs in parallel, the answer is chosen by a KL-divergence vote |
+| **Health, Prometheus metrics, security headers, rate limit** | Work |
+| **Training API** (`/training`) | Starts the real script, one process per job. Off unless `TRAINING_API_ENABLED=true` |
+| **QLoRA fine-tuning** | The script starts (`--dry-run`). A full run needs a GPU and the model; the tests do not cover it |
+| **Evaluation** (`evaluate_toolbench.py`) | **Not written**: a placeholder that prints its argument |
+| **Log collection, retraining loop, A/B tests, automatic promotion** | **Not written**: design only, in the diagrams below |
+| **Authentication (JWT), sandboxed execution** | **Not written**: do not expose the API on the internet |
+| **Dockerfile, docker-compose, Terraform, Ansible** | Present, not verified. The image still starts `inference.api:app`, a path that no longer exists |
 
 ---
 
 ## 🏗️ Architecture Overview
+
+> These diagrams show the target design. See the status table above for what exists today.
 
 ```mermaid
 graph TB
@@ -401,7 +406,7 @@ agent_loop/
     └── R&D/                 # Research & experimental docs
 ```
 
-> 📖 **Detailed Structure Guide**: See [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) for complete architectural documentation.
+> 📖 **Detailed Structure Guide**: See [`PROJECT_STRUCTURE.md`](docs/contexte*important<think>/PROJECT_STRUCTURE.md) for complete architectural documentation.
 
 ---
 
@@ -409,72 +414,73 @@ agent_loop/
 
 ### Prerequisites
 
-- **Python 3.11+**
-- **Docker & Docker Compose**
-- **NVIDIA GPU** (for training) with CUDA 12.3+
-- **8GB+ RAM** (16GB recommended)
+- **Python 3.12+**
+- **[Ollama](https://ollama.com)** with a Gemma 3N model, to get real answers
+- **NVIDIA GPU** for training only
 
-### 1. Local Development Setup
+### 1. Install
 
 ```bash
-# Clone and setup environment
-git clone bitbucket
-cd agent-loop
+git clone https://github.com/jeremienunez/agent_loop.git
+cd agent_loop
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
+python3 -m venv .venv
+source .venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
-pip install -e .
-
-# Setup pre-commit hooks
-pre-commit install
+pip install -e .              # API, CLI and agent: no GPU, no PyTorch
+pip install -e ".[dev]"       # + test tools
+pip install -e ".[browser]"   # + Playwright, then: playwright install chromium
+pip install -e ".[training]"  # + PyTorch and the fine-tuning libraries
 ```
 
-### 2. Start Local Services
+Without the `browser` extra, the agent opens pages with a plain HTTP request (no JavaScript).
+
+### 2. Start
 
 ```bash
-# Start Ollama (model serving)
+# Model server
 ollama serve &
+ollama pull gemma3n:e2b
 
-# Pull Gemma 3N model
-ollama pull gemma-3n:e4b
+# API on http://127.0.0.1:8000
+agent-loop inference serve --host 127.0.0.1
+```
 
-# Start FastAPI development server
-cd models/inference
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
+To try the API without any model, replace Ollama with the fake server used by the tests. It
+only repeats what it is asked:
+
+```bash
+uvicorn tests.fake_ollama:app --port 11434
 ```
 
 ### 3. Test the API
 
 ```bash
-# Health check
 curl http://localhost:8000/health
+curl http://localhost:8000/health/ready   # 503 until Ollama and its model are available
 
-# Run inference
-curl -X POST "http://localhost:8000/agents/run-agent" \
+curl -X POST http://localhost:8000/agents/run \
   -H "Content-Type: application/json" \
-  -d '{
-    "instruction": "What is the capital of France?",
-    "use_ollama": true
-  }'
+  -d '{"instruction": "What is the capital of France?", "use_groupthink": true}'
+
+curl -X POST http://localhost:8000/agents/run-agent \
+  -H "Content-Type: application/json" \
+  -d '{"instruction": "Open https://example.com and return the title"}'
 ```
 
-### 4. Production Deployment
+### 4. Configure
 
-```bash
-# Using Docker Compose
-docker-compose up -d
+Environment variables, or a `.env` file in the directory the API starts from:
 
-# Or using the complete infrastructure stack
-cd infrastructure/terraform
-terraform init && terraform apply
+| Variable | Default | Role |
+|----------|---------|------|
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Ollama address |
+| `OLLAMA_MODEL` | `gemma3n:e2b` | Model that answers |
+| `GROUPTHINK_RUNS` | `4` | Model runs per GroupThink request (2 to 8) |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP and minute, for each worker |
+| `TRAINING_API_ENABLED` | `false` | Serve `/training`, which starts GPU jobs |
 
-cd ../ansible
-ansible-playbook -i inventory.yml site.yml
-```
+`ENVIRONMENT=development` (environment variable only) also serves the API documentation on `/docs`.
 
 ---
 
@@ -602,25 +608,23 @@ graph TB
 
 ### Training Commands
 
+Needs a GPU, the model, and `pip install -e ".[training]"`.
+
 ```bash
-# Fine-tune with QLoRA (recommended)
-cd models/training/qlora
-python qlora_finetune_unsloth.py \
-  --data ../../datasets/processed/unified_format/ \
-  --output-dir ../../results/gemma-3n-v2 \
-  --epochs 1 \
-  --batch-size 4 \
-  --gradient-accumulation-steps 4
+# Check the options and the configuration, without loading the model
+python models/training/qlora/qlora_finetune.py --data train.jsonl --dry-run --no-wandb
 
-# Monitor training progress
-tensorboard --logdir models/results/
+# Fine-tune with QLoRA
+agent-loop training finetune --data train.jsonl
 
-# Evaluate trained model
-python evaluate_model.py \
-  --model-path models/results/gemma-3n-v2 \
-  --test-data datasets/processed/eval_splits/
+# Merge, deduplicate and split datasets
+agent-loop training mix-datasets *.jsonl --out-dir data_mix
 ```
-to do unsloth
+
+The predefined `gemma-3n` configurations point to model paths on the author's machine. Use
+`--model-config custom --model-name <name or path>` for yours. See
+[docs/TRAINING_COMMANDS_humain.md](docs/TRAINING_COMMANDS_humain.md) for the Unsloth scripts.
+
 ---
 
 ## 📊 Monitoring & Observability
@@ -658,33 +662,30 @@ curl http://localhost:8000/health/ready
 
 ## 🔒 Security Features
 
-- **🛡️ Input Validation**: Comprehensive request sanitization
-- **🔐 Authentication**: JWT-based API security
-- **🏖️  Sandboxing**: Isolated execution environments
-- **📝 Audit Logging**: Complete request/response tracking
-- **🚨 Rate Limiting**: Protection against abuse
-- **🔍 Security Scanning**: Automated vulnerability detection
+- **🛡️ Input Validation**: Pydantic models on every request
+- **🌐 URL Filtering**: the agent refuses pages on private, loopback and link-local addresses
+- **📝 Request Logging**: structured logs, one correlation ID per request, returned to the caller
+- **🚨 Rate Limiting**: per client IP, in memory
+- **🧾 Security Headers**: on every response
+
+Not there yet: authentication and sandboxed execution.
 
 ---
 
 ## 🧪 Testing
 
+The model tests need PyTorch (the CPU build is enough), but neither a GPU nor a model:
+
 ```bash
-# Run all tests
-make test
-
-# Unit tests only
-pytest tests/unit/
-
-# Integration tests
-pytest tests/integration/
-
-# End-to-end testing
-pytest tests/e2e/
-
-# Coverage report
-make coverage
+pip install -e ".[training,dev]"
+pytest tests/ --ignore-glob="*latex*"
 ```
+
+They check the code around the model, on simulated data. They say nothing about the quality of
+its answers.
+
+The `*latex*` tests cover the documentation in `docs/latex`. They need a TeX installation and have
+their own workflow.
 
 ---
 
@@ -693,8 +694,8 @@ make coverage
 | Document | Description |
 |----------|-------------|
 | [`docs/ARCHITECTURE/`](docs/ARCHITECTURE/) | System design & patterns |
-| [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) | Detailed project organization |
-| [`docs/TRAINING_COMMANDS.md`](docs/TRAINING_COMMANDS.md) | Training procedures |
+| [`PROJECT_STRUCTURE.md`](docs/contexte*important<think>/PROJECT_STRUCTURE.md) | Detailed project organization |
+| [`docs/TRAINING_COMMANDS_humain.md`](docs/TRAINING_COMMANDS_humain.md) | Training procedures |
 | [`docs/SECURITY/`](docs/SECURITY/) | Security analysis & guides |
 | [`docs/R&D/`](docs/R&D/) | Research documentation |
 
@@ -708,9 +709,6 @@ make coverage
 # Linting & formatting
 make lint
 make format
-
-# Type checking
-make typecheck
 
 # Pre-commit hooks
 pre-commit run --all-files
@@ -728,12 +726,12 @@ pre-commit run --all-files
 
 ## 📈 Performance Targets
 
-| Metric | Target | Current |
-|--------|--------|---------|
-| **Inference Latency** | < 500ms | ~350ms |
-| **Training Speed** | > 1k tokens/sec | ~1.2k tokens/sec |
-| **API Uptime** | > 99.9% | 99.95% |
-| **Model Accuracy** | > 95% (ToolBench) | 96.2% |
+| Metric | Target | Measured |
+|--------|--------|----------|
+| **Inference Latency** | < 500ms | No measurement in this repository |
+| **Training Speed** | > 1k tokens/sec | No measurement in this repository |
+| **API Uptime** | > 99.9% | No measurement in this repository |
+| **Model Accuracy** | > 95% (ToolBench) | Not measured: the evaluation script is not written |
 
 ---
 
@@ -748,7 +746,7 @@ pre-commit run --all-files
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License, as declared in `pyproject.toml`.
 
 ---
 

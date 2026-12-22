@@ -62,8 +62,7 @@ ollama serve
 ollama pull gemma-3n:e4b
 
 # Start FastAPI development server
-cd models/inference
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
+agent-loop inference serve --reload
 
 # Test endpoints
 curl http://localhost:8000/health
@@ -204,8 +203,8 @@ This follows the hexagonal architecture pattern - external resources are accesse
 - `GET /health/ready` - Kubernetes readiness probe
 - `GET /metrics` - Prometheus metrics
 - `POST /agents/run-agent` - Execute agent instruction
-- `POST /ollama/generate` - Direct Ollama generation
-- `GET /training/status` - Training pipeline status
+- `POST /generate` - Alias of `/agents/run-agent`
+- `POST /training/train`, `GET /training/jobs` - Training jobs (only with `TRAINING_API_ENABLED=true`)
 
 ## Current Issues & Solutions
 
@@ -229,8 +228,7 @@ This follows the hexagonal architecture pattern - external resources are accesse
 - Python version: 3.12.3 (project configured for 3.13)
 
 ### Ollama Integration
-- `/run-agent` endpoint currently uses regex instead of Ollama
-- Replace regex logic with: `result = await ollama_service.generate(instruction)`
+- `/agents/run` and `/agents/run-agent` call Ollama (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`)
 - Add JWT authentication: `dependencies=[Depends(verify_jwt)]`
 - Ollama models stored at: `/usr/share/ollama/.ollama/models/`
 
