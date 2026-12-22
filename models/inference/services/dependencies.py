@@ -74,9 +74,12 @@ def initialize_services(http_client: httpx.AsyncClient) -> None:
     )
 
 
-def cleanup_services() -> None:
+async def cleanup_services() -> None:
     """Cleanup service instances (called during app shutdown)."""
     global _http_client, _ollama_service, _external_api_service, _health_service, _training_service
+    
+    if _training_service:
+        await _training_service.cleanup()
     
     _http_client = None
     _ollama_service = None

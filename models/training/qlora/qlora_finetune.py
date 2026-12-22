@@ -21,6 +21,7 @@ from datasets import load_dataset, Dataset
 from transformers import (
     AutoTokenizer,
     AutoModelForCausalLM,
+    TrainerCallback,
     set_seed,
 )
 from peft import get_peft_model, prepare_model_for_kbit_training
@@ -29,7 +30,7 @@ from trl import SFTTrainer, SFTConfig
 # Import our beautiful monitoring module
 from agent_loop.monitoring import create_training_monitor
 
-from .qlora_config import (
+from agent_loop.models.training.qlora.qlora_config import (
     QLoRAConfig, 
     DatasetConfig,
     GEMMA_3N_E2B_CONFIG,
@@ -38,7 +39,7 @@ from .qlora_config import (
 )
 
 # Setup logging with new log path structure
-log_dir = Path("/home/jerem/agent_loop/models/logs")
+log_dir = Path(__file__).resolve().parents[2] / "logs"
 log_dir.mkdir(parents=True, exist_ok=True)
 
 log_file = log_dir / f"qlora_training_{time.strftime('%Y%m%d_%H%M%S')}.log"
@@ -54,6 +55,20 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 logger.info(f"Logging to: {log_file}")
+
+
+class ProgressFileCallback(TrainerCallback):
+    """Append what the trainer logs to a JSONL file, for the training API to follow."""
+    
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+    
+    def on_log(self, args: Any, state: Any, control: Any, logs: Optional[Dict[str, Any]] = None, **kwargs: Any) -> None:
+        """Write one line per log event: steps, epoch and the numeric metrics."""
+        metrics = {key: value for key, value in (logs or {}).items() if isinstance(value, (int, float))}
+        entry = {"step": state.global_step, "total_steps": state.max_steps, "epoch": state.epoch, "metrics": metrics}
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,13 +88,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Dataset split to use")
     parser.add_argument("--text-column", type=str, default="text",
                        help="Column name containing text data")
-    parser.add_argument("--max-seq-length", type=int, default=512,
+    parser.add_argument("--max-seq-length", type=int, default=5000,
                        help="Maximum sequence length")
     
     # Training configuration
     parser.add_argument("--output-dir", type=str, default="./results",
                        help="Output directory for model and logs")
     parser.add_argument("--max-steps", type=int, help="Maximum training steps")
+    parser.add_argument("--num-epochs", type=float,
+                       help="Passes over the dataset, instead of a number of steps")
+    parser.add_argument("--lora-r", type=int, help="LoRA rank")
+    parser.add_argument("--lora-alpha", type=int, help="LoRA alpha")
+    parser.add_argument("--progress-file", type=str,
+                       help="JSONL file to append training progress to")
     parser.add_argument("--learning-rate", type=float, help="Learning rate")
     parser.add_argument("--batch-size", type=int, help="Per-device batch size")
     
@@ -273,7 +294,8 @@ def train_model(
     # Create SFTConfig - in TRL 0.20+, max_seq_length is now max_length
     sft_config = SFTConfig(
         **base_training_args.to_dict(),
-        max_length=5000,  # Covers 95%+ of agent_instruct conversations
+        # The default, 5000, covers 95%+ of agent_instruct conversations
+        max_length=args.max_seq_length if args else 5000,
         packing=False,
     )
     
@@ -411,7 +433,7 @@ def train_model(
     
     # Initialize progress monitoring
     progress_monitor = create_training_monitor(
-        total_steps=config.max_steps,
+        total_steps=config.total_steps(len(dataset)),
         model_name=config.model_name.split('/')[-1],
         rich_display=not getattr(args, 'no_rich', False),
         show_gpu=True,
@@ -419,13 +441,17 @@ def train_model(
         theme=getattr(args, 'monitor_theme', 'cyberpunk' if '3n' in config.model_name else 'default')
     )
     
+    callbacks: list[TrainerCallback] = [progress_monitor]
+    if getattr(args, 'progress_file', None):
+        callbacks.append(ProgressFileCallback(args.progress_file))
+    
     trainer = SFTTrainer(
         model=model,
         args=sft_config,
         train_dataset=dataset,
         formatting_func=formatting_func_for_sft,
         processing_class=tokenizer,
-        callbacks=[progress_monitor],
+        callbacks=callbacks,
     )
     
     # Train the model
@@ -497,6 +523,12 @@ def main() -> None:
     # Override config with CLI arguments
     if args.max_steps:
         config.max_steps = args.max_steps
+    if args.num_epochs:
+        config.num_train_epochs = args.num_epochs
+    if args.lora_r:
+        config.lora_r = args.lora_r
+    if args.lora_alpha:
+        config.lora_alpha = args.lora_alpha
     if args.learning_rate:
         config.learning_rate = args.learning_rate
     if args.batch_size:

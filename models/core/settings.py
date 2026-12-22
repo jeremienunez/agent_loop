@@ -34,6 +34,11 @@ class Settings(BaseSettings):
 
     rate_limit_per_minute: int = Field(default=60, ge=1, description="API requests allowed per client IP and minute")
 
+    training_api_enabled: bool = Field(
+        default=False,
+        description="Serve /training: it starts GPU jobs and the API has no authentication"
+    )
+
     # Paths - Following PROJECT_STRUCTURE.md
     # Datasets should be stored in models/datasets/ and link to external SSD
     data_dir: Path = Field(default=Path("models/datasets"), description="Data directory")
