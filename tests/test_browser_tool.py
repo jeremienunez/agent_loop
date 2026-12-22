@@ -7,6 +7,9 @@ import tempfile
 import asyncio
 from agent_loop.agent.plugins.browser_tool import BrowserTool
 
+# Playwright is an optional dependency: the tests that mock it also run without it
+PLAYWRIGHT_INSTALLED = {'playwright': MagicMock(), 'playwright.async_api': MagicMock()}
+
 
 class TestBrowserTool:
     """Test cases for BrowserTool following TST001 and TST004 patterns."""
@@ -58,6 +61,7 @@ class TestBrowserTool:
                 assert "warning" in result
 
     @pytest.mark.asyncio
+    @patch.dict('sys.modules', PLAYWRIGHT_INSTALLED)
     @patch('agent_loop.agent.plugins.browser_tool.async_playwright')
     async def test_browse_with_playwright(self, mock_playwright):
         """Test browser tool using Playwright."""
@@ -94,6 +98,7 @@ class TestBrowserTool:
         assert result["screenshot_path"] is not None
 
     @pytest.mark.asyncio
+    @patch.dict('sys.modules', PLAYWRIGHT_INSTALLED)
     @patch('agent_loop.agent.plugins.browser_tool.async_playwright')
     async def test_browse_no_screenshot(self, mock_playwright):
         """Test browser tool without taking screenshot."""
