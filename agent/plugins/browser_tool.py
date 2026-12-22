@@ -3,7 +3,13 @@ from typing import Dict, Any, Optional
 import asyncio
 import time
 from pathlib import Path
+import importlib
 import logging
+
+try:
+    from playwright.async_api import async_playwright
+except ImportError:  # optional dependency: `pip install -e ".[browser]"`
+    async_playwright = None
 
 logger = logging.getLogger(__name__)
 
@@ -37,16 +43,14 @@ class BrowserTool:
         # For Sprint 1 PoC, we'll try to use Playwright if available
         # Otherwise fall back to a simple httpx request
         try:
-            from playwright.async_api import async_playwright
-            return await self._browse_with_playwright(url, screenshot)
+            importlib.import_module("playwright.async_api")
         except ImportError:
             logger.warning("Playwright not installed, using simple HTTP request")
             return await self._browse_with_httpx(url)
+        return await self._browse_with_playwright(url, screenshot)
     
     async def _browse_with_playwright(self, url: str, screenshot: bool) -> Dict[str, Any]:
         """Browse using Playwright (full browser automation)."""
-        from playwright.async_api import async_playwright
-        
         start_time = time.time()
         
         async with async_playwright() as p:

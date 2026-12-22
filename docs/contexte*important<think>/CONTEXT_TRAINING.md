@@ -48,7 +48,7 @@ Créer un modèle capable de naviguer et exécuter des tâches dans un OS Linux 
 watch -n 60 'nvidia-smi; free -h'
 
 # Tester le modèle (après 5000+ steps)
-./test_model_later.py
+./models/scripts/utilities/check_finetuned_model.py
 ```
 
 ## Prochaines étapes

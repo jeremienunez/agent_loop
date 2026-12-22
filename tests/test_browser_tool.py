@@ -44,7 +44,7 @@ class TestBrowserTool:
             
             with patch('httpx.AsyncClient') as mock_httpx:
                 mock_httpx.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-                mock_httpx.return_value.__aexit__ = AsyncMock()
+                mock_httpx.return_value.__aexit__ = AsyncMock(return_value=False)
                 
                 result = await tool("https://example.com")
                 
@@ -79,7 +79,7 @@ class TestBrowserTool:
         mock_p.chromium = mock_chromium
         
         mock_playwright.return_value.__aenter__ = AsyncMock(return_value=mock_p)
-        mock_playwright.return_value.__aexit__ = AsyncMock()
+        mock_playwright.return_value.__aexit__ = AsyncMock(return_value=False)
         
         # Test
         tool = BrowserTool()
@@ -114,7 +114,7 @@ class TestBrowserTool:
         mock_p.chromium = mock_chromium
         
         mock_playwright.return_value.__aenter__ = AsyncMock(return_value=mock_p)
-        mock_playwright.return_value.__aexit__ = AsyncMock()
+        mock_playwright.return_value.__aexit__ = AsyncMock(return_value=False)
         
         # Test
         tool = BrowserTool()
@@ -154,7 +154,7 @@ class TestBrowserTool:
             
             with patch('httpx.AsyncClient') as mock_httpx:
                 mock_httpx.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-                mock_httpx.return_value.__aexit__ = AsyncMock()
+                mock_httpx.return_value.__aexit__ = AsyncMock(return_value=False)
                 
                 result = await tool("https://example.com")
                 
@@ -174,7 +174,7 @@ class TestBrowserTool:
                 mock_client = AsyncMock()
                 mock_client.get = AsyncMock(side_effect=Exception("Network error"))
                 mock_httpx.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-                mock_httpx.return_value.__aexit__ = AsyncMock()
+                mock_httpx.return_value.__aexit__ = AsyncMock(return_value=False)
                 
                 # Should raise the exception
                 with pytest.raises(Exception, match="Network error"):
@@ -193,25 +193,15 @@ class TestBrowserTool:
             assert tool.screenshot_dir.is_dir()
 
     @pytest.mark.property
-    @pytest.mark.asyncio
-    async def test_url_property_based(self):
+    def test_url_property_based(self):
         """Property-based test for URL handling (TST003)."""
         from hypothesis import given, strategies as st
         
-        @given(st.text(min_size=1, max_size=100))
-        async def test_url_formats(url_suffix):
-            """Test various URL formats."""
-            # Skip if url_suffix contains invalid characters
-            if any(c in url_suffix for c in [' ', '\n', '\t']):
-                return
-                
-            tool = BrowserTool()
-            test_url = f"https://example.com/{url_suffix}"
-            
+        async def browse(test_url, html):
             # Mock the httpx path since we're testing URL handling
             with patch.dict('sys.modules', {'playwright.async_api': None}):
                 mock_response = MagicMock()
-                mock_response.text = f'<html><head><title>Test</title></head><body>Content for {url_suffix}</body></html>'
+                mock_response.text = html
                 mock_response.url = test_url
                 mock_response.raise_for_status = MagicMock()
                 
@@ -220,25 +210,31 @@ class TestBrowserTool:
                 
                 with patch('httpx.AsyncClient') as mock_httpx:
                     mock_httpx.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-                    mock_httpx.return_value.__aexit__ = AsyncMock()
+                    mock_httpx.return_value.__aexit__ = AsyncMock(return_value=False)
                     
-                    try:
-                        result = await tool(test_url)
-                        # Should return a valid result structure
-                        assert isinstance(result, dict)
-                        assert "title" in result
-                        assert "content" in result
-                        assert "url" in result
-                    except Exception:
-                        # Some URLs might be invalid, which is acceptable
-                        pass
+                    result = await BrowserTool()(test_url)
+                    mock_client.get.assert_awaited_once_with(test_url, follow_redirects=True)
+                    return result
+        
+        # Hypothesis only drives synchronous functions: each example runs its own loop
+        @given(st.text(min_size=1, max_size=100))
+        def test_url_formats(url_suffix):
+            """Test various URL formats."""
+            test_url = f"https://example.com/{url_suffix}"
+            html = f'<html><head><title>Test</title></head><body>Content for {url_suffix}</body></html>'
+            
+            result = asyncio.run(browse(test_url, html))
+            
+            # Should return a valid result structure
+            assert result["title"] == "Test"
+            assert result["content"].startswith("Content for")
+            assert result["url"] == test_url
         
         # Run the property-based test
-        await test_url_formats()
+        test_url_formats()
 
     @pytest.mark.benchmark
-    @pytest.mark.asyncio
-    async def test_browser_tool_performance(self, benchmark):
+    def test_browser_tool_performance(self, benchmark):
         """Benchmark browser tool performance (TST007)."""
         tool = BrowserTool()
         
@@ -259,12 +255,12 @@ class TestBrowserTool:
             
             with patch('httpx.AsyncClient') as mock_httpx:
                 mock_httpx.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-                mock_httpx.return_value.__aexit__ = AsyncMock()
+                mock_httpx.return_value.__aexit__ = AsyncMock(return_value=False)
                 
                 # Benchmark the async function
                 async def run_tool():
                     return await tool("https://example.com")
                 
-                result = await benchmark(run_tool)
+                result = benchmark(lambda: asyncio.run(run_tool()))
                 assert isinstance(result, dict)
                 assert "load_time_ms" in result

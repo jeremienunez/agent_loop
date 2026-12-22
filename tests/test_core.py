@@ -77,17 +77,19 @@ def test_project_structure():
     
     expected_dirs = [
         "agent",
-        "agent/tools", 
-        "core",
-        "core/utils",
-        "inference",
-        "plugins",
+        "agent/plugins",
+        "agent/tools",
+        "infrastructure/ansible",
+        "infrastructure/docker",
+        "infrastructure/terraform",
+        "models/core",
+        "models/core/utils",
+        "models/inference",
+        "models/training",
+        "models/training/nn",
+        "monitoring",
         "scripts",
-        "training",
-        "training/nn",
-        "tests",
-        "terraform",
-        "ansible"
+        "tests"
     ]
     
     for dir_name in expected_dirs:

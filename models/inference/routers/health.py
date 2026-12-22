@@ -1,13 +1,23 @@
 """Health check endpoints with comprehensive dependency verification."""
 from typing import Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from ..models.schemas import HealthResponse, ReadinessResponse
 from ..services.dependencies import get_health_service
 from ..services.health import HealthService
 
-router = APIRouter(prefix="/health", tags=["health"])
+
+
+def disable_caching(response: Response) -> None:
+    """Keep proxies and load balancers from serving a stale health status."""
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(
+    prefix="/health",
+    tags=["health"],
+    dependencies=[Depends(disable_caching)]
+)
 
 
 @router.get(
