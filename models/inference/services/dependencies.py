@@ -2,6 +2,7 @@
 from typing import Optional
 import time
 import httpx
+from agent_loop.models.core.settings import settings
 from .ollama import OllamaService
 from .external_api import ExternalAPIService
 from .health import HealthService
@@ -58,7 +59,11 @@ def initialize_services(http_client: httpx.AsyncClient) -> None:
     global _http_client, _ollama_service, _external_api_service, _health_service, _training_service, _app_start_time
     
     _http_client = http_client
-    _ollama_service = OllamaService(http_client=http_client)
+    _ollama_service = OllamaService(
+        base_url=settings.ollama_base_url,
+        http_client=http_client,
+        model=settings.ollama_model
+    )
     _external_api_service = ExternalAPIService(http_client=http_client)
     _training_service = TrainingService(http_client=http_client)
     _health_service = HealthService(

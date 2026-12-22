@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     base_model: str = Field(default="gemma_base.gguf", description="Base model filename")
     tools: List[str] = Field(default_factory=lambda: ["browse", "click", "extract"])
 
+    # Inference - OLLAMA_BASE_URL is what the docker-compose files already set
+    ollama_base_url: str = Field(default="http://127.0.0.1:11434", description="Ollama API base URL")
+    ollama_model: str = Field(default="gemma3n:e2b", description="Ollama model served by the API")
+    groupthink_runs: int = Field(default=4, ge=2, le=8, description="Model runs per groupthink request")
+
     # Paths - Following PROJECT_STRUCTURE.md
     # Datasets should be stored in models/datasets/ and link to external SSD
     data_dir: Path = Field(default=Path("models/datasets"), description="Data directory")

@@ -1,5 +1,5 @@
 """Playwright-based browser automation tool for Sprint 1 PoC."""
-from typing import Dict, Any, Optional
+from typing import Awaitable, Callable, Dict, Any, Optional
 import asyncio
 import time
 from pathlib import Path
@@ -20,13 +20,20 @@ class BrowserTool:
     name = "browse"
     description = "Browse a webpage and return its title and content"
     
-    def __init__(self, headless: bool = True):
+    def __init__(
+        self,
+        headless: bool = True,
+        url_guard: Optional[Callable[[str], Awaitable[None]]] = None
+    ):
         """Initialize browser tool.
         
         Args:
             headless: Whether to run browser in headless mode
+            url_guard: Called with every URL before it is requested, redirects included;
+                it raises to refuse one
         """
         self.headless = headless
+        self.url_guard = url_guard
         self.screenshot_dir = Path("/tmp/agent_screenshots")
         self.screenshot_dir.mkdir(exist_ok=True)
     
@@ -40,6 +47,9 @@ class BrowserTool:
         Returns:
             Dictionary with title, content, and optional screenshot path
         """
+        if self.url_guard:
+            await self.url_guard(url)
+        
         # For Sprint 1 PoC, we'll try to use Playwright if available
         # Otherwise fall back to a simple httpx request
         try:
@@ -47,7 +57,15 @@ class BrowserTool:
         except ImportError:
             logger.warning("Playwright not installed, using simple HTTP request")
             return await self._browse_with_httpx(url)
-        return await self._browse_with_playwright(url, screenshot)
+        
+        try:
+            return await self._browse_with_playwright(url, screenshot)
+        except Exception as e:
+            # Package installed without `playwright install`: there is no browser to start
+            if "Executable doesn't exist" not in str(e):
+                raise
+            logger.warning("Playwright has no browser installed, using simple HTTP request")
+            return await self._browse_with_httpx(url)
     
     async def _browse_with_playwright(self, url: str, screenshot: bool) -> Dict[str, Any]:
         """Browse using Playwright (full browser automation)."""
@@ -61,7 +79,12 @@ class BrowserTool:
             
             try:
                 page = await browser.new_page()
+                if self.url_guard:
+                    await page.route("**/*", self._guard_route)
                 await page.goto(url, wait_until="networkidle")
+                if self.url_guard:
+                    # Playwright does not route redirects: check where the page ended up
+                    await self.url_guard(page.url)
                 
                 # Get title
                 title = await page.title()
@@ -92,6 +115,16 @@ class BrowserTool:
             finally:
                 await browser.close()
     
+    async def _guard_route(self, route: Any) -> None:
+        """Abort the requests of a page that the URL guard refuses."""
+        assert self.url_guard is not None
+        try:
+            await self.url_guard(route.request.url)
+        except ValueError:
+            await route.abort()
+        else:
+            await route.continue_()
+    
     async def _browse_with_httpx(self, url: str) -> Dict[str, Any]:
         """Simple fallback using httpx (no JavaScript support)."""
         import httpx
@@ -102,20 +135,25 @@ class BrowserTool:
                 super().__init__()
                 self.title = ""
                 self.in_title = False
+                self.hidden_depth = 0  # inside <script> or <style>
                 self.text_content: list[str] = []
             
             def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
                 if tag == "title":
                     self.in_title = True
+                elif tag in ("script", "style"):
+                    self.hidden_depth += 1
             
             def handle_endtag(self, tag: str) -> None:
                 if tag == "title":
                     self.in_title = False
+                elif tag in ("script", "style"):
+                    self.hidden_depth = max(0, self.hidden_depth - 1)
             
             def handle_data(self, data: str) -> None:
                 if self.in_title:
                     self.title += data
-                else:
+                elif not self.hidden_depth:
                     # Collect text content
                     text = data.strip()
                     if text:
@@ -123,7 +161,11 @@ class BrowserTool:
         
         start_time = time.time()
         
-        async with httpx.AsyncClient() as client:
+        async def check_request(request: httpx.Request) -> None:
+            if self.url_guard:
+                await self.url_guard(str(request.url))
+        
+        async with httpx.AsyncClient(event_hooks={"request": [check_request]}) as client:
             response = await client.get(url, follow_redirects=True)
             response.raise_for_status()
             
