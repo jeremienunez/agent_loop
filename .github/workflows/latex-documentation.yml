@@ -132,7 +132,7 @@ jobs:
         run: |
           ${{ matrix.latex-engine }} --version
           bibtex --version
-          makeindex --version
+          command -v makeindex
       
       - name: Set up LaTeX environment
         run: |
