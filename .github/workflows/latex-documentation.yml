@@ -6,12 +6,14 @@ on:
     paths:
       - 'docs/latex/**'
       - 'tests/test_latex_*'
+      - 'tests/unit/test_latex_*'
       - '.github/workflows/latex-documentation.yml'
   pull_request:
     branches: [ main ]
     paths:
       - 'docs/latex/**'
       - 'tests/test_latex_*'
+      - 'tests/unit/test_latex_*'
       - '.github/workflows/latex-documentation.yml'
 
 env:
@@ -33,19 +35,18 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: 'pip'
       
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov hypothesis
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install -e ".[dev]"
       
       - name: Run Python script tests
         run: |
           export PYTHONPATH="${PYTHONPATH}:${GITHUB_WORKSPACE}"
-          pytest tests/test_latex_documentation.py::TestBibliographyExtraction -v --tb=short
+          pytest tests/test_latex_documentation.py::TestBibliographyExtraction tests/unit/test_latex_bibliography_extraction.py -v --tb=short
       
       - name: Test bibliography extraction script directly
         run: |
@@ -57,7 +58,7 @@ jobs:
             head -20 bibliography/references.bib
           fi
 
-  # Test Makefile targets without LaTeX
+  # Test Makefile targets with a minimal LaTeX
   test-makefile-targets:
     runs-on: ubuntu-latest
     name: Test Makefile Targets
@@ -65,6 +66,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+      
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends texlive-latex-base
+          pip install -e ".[dev]"
       
       - name: Test Makefile help and setup
         run: |
@@ -87,7 +99,7 @@ jobs:
       - name: Run Makefile integration tests
         run: |
           export PYTHONPATH="${PYTHONPATH}:${GITHUB_WORKSPACE}"
-          pytest tests/test_latex_documentation.py::TestMakefileIntegration -v --tb=short
+          pytest tests/test_latex_documentation.py::TestMakefileIntegration tests/test_latex_documentation.py::TestCIIntegration -v --tb=short
 
   # Full LaTeX compilation testing
   latex-compilation:
@@ -107,12 +119,14 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          apt-get install -y python3 python3-pip make git
+          apt-get install -y python3 python3-venv make git
       
       - name: Set up Python environment
         run: |
-          python3 -m pip install --upgrade pip
-          pip3 install pytest hypothesis
+          # Debian's Python only accepts packages in a virtual environment
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install -e ".[dev]"
+          echo /opt/venv/bin >> "$GITHUB_PATH"
       
       - name: Verify LaTeX installation
         run: |
@@ -183,9 +197,10 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install -y python3 python3-pip make git pandoc
-          python3 -m pip install --upgrade pip
-          pip3 install pytest hypothesis pyyaml
+          apt-get install -y python3 python3-venv make git pandoc
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install -e ".[dev]"
+          echo /opt/venv/bin >> "$GITHUB_PATH"
       
       - name: Run full pipeline validation tests
         run: |
@@ -227,12 +242,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest hypothesis pyyaml
+          pip install -e ".[dev]"
       
       - name: Run CI integration tests
         env:
@@ -241,7 +256,7 @@ jobs:
           RUNNER_OS: Linux
         run: |
           export PYTHONPATH="${PYTHONPATH}:${GITHUB_WORKSPACE}"
-          pytest tests/test_latex_ci_integration.py -v --tb=short -m "not slow"
+          pytest tests/test_latex_ci_integration.py -v --tb=short
       
       - name: Test GitHub Actions workflow validation
         run: |
@@ -251,7 +266,7 @@ jobs:
           with open('.github/workflows/latex-documentation.yml', 'r') as f:
               workflow = yaml.safe_load(f)
               assert 'name' in workflow
-              assert 'on' in workflow
+              assert True in workflow  # YAML 1.1 reads the key "on" as a boolean
               assert 'jobs' in workflow
               print('Workflow YAML is valid')
           "
@@ -268,12 +283,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest hypothesis pytest-benchmark
+          pip install -e ".[dev]"
       
       - name: Run performance tests
         run: |
@@ -298,12 +313,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest hypothesis
+          pip install -e ".[dev]"
       
       - name: Run error handling tests
         run: |

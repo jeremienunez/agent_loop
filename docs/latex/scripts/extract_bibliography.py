@@ -11,7 +11,7 @@ Features:
 - Comprehensive error handling with structured logging
 - Security measures for text processing and file I/O
 - Modern Python 3.11+ patterns with match/case
-- Centralized configuration via project settings
+- Configuration through environment variables or a .env file
 - Input sanitization and validation
 - Async context managers for file operations
 """
@@ -30,23 +30,8 @@ from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Protocol,
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Import from project's centralized settings
-try:
-    from agent_loop.models.core.settings import settings as global_settings
-except ImportError:
-    # Fallback for development mode
-    class FallbackSettings(BaseSettings):
-        """Fallback settings when main project settings unavailable."""
-        model_config = SettingsConfigDict(
-            env_file=".env",
-            env_file_encoding="utf-8", 
-            case_sensitive=False,
-            extra="ignore"
-        )
-        
-        docs_dir: Path = Field(default=Path("docs"), description="Documentation directory")
-        
-    global_settings = FallbackSettings()
+# From this file and not from the current directory: the Makefile runs in docs/latex
+DOCS_DIR = Path(__file__).resolve().parents[2]
 
 
 class BibEntryType(str, Enum):
@@ -77,7 +62,7 @@ class BibliographyEntry(BaseModel):
     
     reference_number: int = Field(
         ge=1,
-        le=999,
+        le=1000,  # as many as max_references accepts
         description="Reference number from the original document"
     )
     entry_type: BibEntryType = Field(description="BibTeX entry type")
@@ -168,6 +153,8 @@ class BibliographyEntry(BaseModel):
         # Escape special BibTeX characters
         def escape_bibtex(text: str) -> str:
             """Escape special characters for BibTeX."""
+            # Single pass: escaping one character after another would escape
+            # the backslashes added for the previous ones
             escapes = {
                 '&': '\\&',
                 '%': '\\%',
@@ -180,9 +167,7 @@ class BibliographyEntry(BaseModel):
                 '~': '\\textasciitilde{}',
                 '\\': '\\textbackslash{}'
             }
-            for char, escape in escapes.items():
-                text = text.replace(char, escape)
-            return text
+            return text.translate(str.maketrans(escapes))
         
         title_escaped = escape_bibtex(self.title)
         authors_escaped = escape_bibtex(self.authors)
@@ -211,11 +196,11 @@ class BibliographyExtractionConfig(BaseSettings):
     
     # File paths using centralized settings
     docs_dir: Path = Field(
-        default_factory=lambda: global_settings.model_dir.parent / "docs",
+        default=DOCS_DIR,
         description="Documentation directory"
     )
     output_dir: Path = Field(
-        default_factory=lambda: global_settings.model_dir.parent / "docs" / "latex" / "bibliography",
+        default=DOCS_DIR / "latex" / "bibliography",
         description="Output directory for bibliography files"
     )
     
@@ -246,7 +231,7 @@ class BibliographyExtractionConfig(BaseSettings):
     
     # Regex patterns for extraction
     reference_pattern: str = Field(
-        default=r'(\d+)\.\s+(.+?)(?=\n\d+\.|$)',
+        default=r'(?:\A|\n)[ \t]*(\d+)\.\s+(.+?)(?=\n[ \t]*\d+\.\s|\Z)',
         description="Regex pattern for extracting numbered references"
     )
     
@@ -330,39 +315,30 @@ class ProductionBibliographyExtractor:
         
         metadata: Dict[str, str] = {}
         
-        # Extract title using multiple strategies
-        title_patterns = [
-            r'"([^"]+)"',  # Quoted title
-            r'\b([A-Z][^.!?]*[.!?])\b',  # Sentence-like title
-            r'^[^.]*?\.\s*([A-Z][^.]*?)\.',  # Second sentence
-        ]
-        
-        for pattern in title_patterns:
-            if match := re.search(pattern, cleaned_text):
-                metadata['title'] = match.group(1).strip()
+        # "Authors. Title. Venue, year.": split on sentence ends, not on initials ("X. Zhang")
+        # unless that leaves a single sentence ("A. B. C, 2023.")
+        for sentence_end in (r'(?<!\b[A-Z])\.(?:\s+|$)', r'\.(?:\s+|$)'):
+            sentences = [
+                part.strip() for part in re.split(sentence_end, cleaned_text) if part.strip()
+            ]
+            if len(sentences) >= 2:
                 break
         else:
-            metadata['title'] = "Title extraction failed"
+            raise ValueError("no 'Authors. Title.' structure")
         
-        # Extract authors (usually at the beginning)
-        author_patterns = [
-            r'^([^.]+?)\.',  # First sentence
-            r'^([^,]+(?:,[^,]+)*)',  # Comma-separated names
-        ]
+        # Authors come first
+        metadata['authors'] = re.sub(r'\bet\s+al\b\.?', 'et al.', sentences[0])
         
-        for pattern in author_patterns:
-            if match := re.search(pattern, cleaned_text):
-                authors = match.group(1).strip()
-                # Clean up common author formatting
-                authors = re.sub(r'\bet\s+al\.?', 'et al.', authors)
-                metadata['authors'] = authors
-                break
+        # Quoted title if there is one, else the second sentence without its year
+        if match := re.search(r'"([^"]+)"', cleaned_text):
+            metadata['title'] = match.group(1).strip()
         else:
-            metadata['authors'] = "Authors extraction failed"
+            metadata['title'] = re.sub(r',\s*(19|20)\d{2}$', '', sentences[1])
         
-        # Extract year with improved pattern
-        if year_match := re.search(r'\b(19|20)\d{2}\b', cleaned_text):
-            metadata['year'] = year_match.group(0)
+        # The publication year closes the reference; arXiv identifiers are not years
+        without_arxiv_ids = re.sub(r'\b\d{4}\.\d{4,5}\b', '', cleaned_text)
+        if years := re.findall(r'\b(?:19|20)\d{2}\b', without_arxiv_ids):
+            metadata['year'] = years[-1]
         else:
             metadata['year'] = "Year not found"
         
@@ -377,7 +353,7 @@ class ProductionBibliographyExtractor:
         
         try:
             # Extract references using configured pattern
-            pattern = re.compile(self.config.reference_pattern, re.DOTALL | re.MULTILINE)
+            pattern = re.compile(self.config.reference_pattern, re.DOTALL)
             raw_references = pattern.findall(text)
             
             if len(raw_references) > self.config.max_references:
@@ -488,7 +464,24 @@ class ProductionBibliographyExtractor:
         return self._processing_status
 
 
-async def main() -> None:
+def extract_bibliography_from_text(text: str) -> List[str]:
+    """Convert numbered references into BibTeX entries.
+    
+    Synchronous shortcut around ProductionBibliographyExtractor, with the processing
+    limits at the maximum BibliographyExtractionConfig accepts.
+    
+    Args:
+        text: References section, one numbered reference after the other
+        
+    Returns:
+        One BibTeX entry per valid reference
+    """
+    config = BibliographyExtractionConfig(max_references=1000, max_text_length=1000000)
+    entries = asyncio.run(ProductionBibliographyExtractor(config).extract_references(text))
+    return [entry.to_bibtex() for entry in entries]
+
+
+async def run_extraction() -> None:
     """Main async function demonstrating production-ready bibliography extraction."""
     print("🔬 Production Bibliography Extraction Tool")
     print("=" * 50)
@@ -562,10 +555,15 @@ ArXiv preprint arXiv:2201.11903, 2022.
         sys.exit(1)
 
 
+def main() -> None:
+    """Command-line entry point."""
+    asyncio.run(run_extraction())
+
+
 if __name__ == "__main__":
     # Run with proper async event loop
     try:
-        asyncio.run(main())
+        main()
     except KeyboardInterrupt:
         print("\n⚠️  Process interrupted by user")
         sys.exit(130)

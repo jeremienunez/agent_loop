@@ -18,58 +18,13 @@ from typing import Dict, List, Any
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "docs" / "latex" / "scripts"))
 
-try:
-    from extract_bibliography import extract_bibliography_from_text
-except ImportError:
-    # Fallback: implement the function here for testing
-    def extract_bibliography_from_text(text_content: str) -> List[str]:
-        """Fallback implementation for testing."""
-        ref_pattern = r'(\d+)\.\s+(.+?)(?=\n\d+\.|$)'
-        references = re.findall(ref_pattern, text_content, re.DOTALL)
-        
-        bibtex_entries = []
-        for ref_num, ref_text in references:
-            ref_text = ref_text.strip().replace('\n', ' ')
-            entry_key = f"ref{ref_num.zfill(3)}"
-            
-            if 'arxiv' in ref_text.lower() or 'preprint' in ref_text.lower():
-                entry_type = 'misc'
-            elif 'proceedings' in ref_text.lower() or 'conference' in ref_text.lower():
-                entry_type = 'inproceedings'
-            elif 'journal' in ref_text.lower():
-                entry_type = 'article'
-            elif 'press' in ref_text.lower() or 'publisher' in ref_text.lower():
-                entry_type = 'book'
-            else:
-                entry_type = 'misc'
-            
-            title_match = re.search(r'([A-Z][^.]*?)\.', ref_text)
-            title = title_match.group(1) if title_match else "Title not extracted"
-            
-            author_match = re.search(r'^([^.]*?)\.', ref_text)
-            authors = author_match.group(1) if author_match else "Authors not extracted"
-            
-            year_match = re.search(r'\b(19|20)\d{2}\b', ref_text)
-            year = year_match.group(0) if year_match else "Year not found"
-            
-            bibtex_entry = f"""@{entry_type}{{{entry_key},
-  title={{{title}}},
-  author={{{authors}}},
-  year={{{year}}},
-  note={{Reference {ref_num}: {ref_text[:100]}...}}
-}}"""
-            bibtex_entries.append(bibtex_entry)
-        
-        return bibtex_entries
+from extract_bibliography import extract_bibliography_from_text
 
 
-class TestBibliographyExtraction:
-    """Test suite for bibliography extraction from academic papers."""
-    
-    @pytest.fixture
-    def sample_reference_text(self) -> str:
-        """Sample reference text for testing extraction."""
-        return """
+@pytest.fixture
+def sample_reference_text() -> str:
+    """Sample reference text for testing extraction."""
+    return """
 1. Ian Goodfellow, Yoshua Bengio, and Aaron Courville. Deep Learning. MIT Press, 2016.
 http://www.deeplearningbook.org.
 
@@ -83,11 +38,12 @@ circuits, 2023.
 10. Jason Wei, Yi Tay, et al. Chain-of-thought prompting elicits reasoning in large language
 models, 2022. arXiv preprint arXiv:2201.11903.
 """
-    
-    @pytest.fixture
-    def complex_reference_text(self) -> str:
-        """Complex reference text with edge cases."""
-        return """
+
+
+@pytest.fixture
+def complex_reference_text() -> str:
+    """Complex reference text with edge cases."""
+    return """
 15. Attention Is All You Need. Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit,
 Llion Jones, Aidan N. Gomez, Lukasz Kaiser, and Illia Polosukhin. In Advances in Neural
 Information Processing Systems 30 (NIPS 2017), pages 5998–6008, 2017.
@@ -97,11 +53,12 @@ Information Processing Systems 30 (NIPS 2017), pages 5998–6008, 2017.
 101. The Annotated Transformer. Harvard NLP. Available at http://nlp.seas.harvard.edu/
 2018/04/03/attention.html, 2018.
 """
-    
-    @pytest.fixture
-    def malformed_reference_text(self) -> str:
-        """Malformed reference text to test error handling."""
-        return """
+
+
+@pytest.fixture
+def malformed_reference_text() -> str:
+    """Malformed reference text to test error handling."""
+    return """
 This is not a proper reference format.
 
 1. Missing period after authors
@@ -110,6 +67,10 @@ Without proper structure
 2. Normal Reference. Author Name. Journal Title, 2023.
 3. Another good reference. Second Author. Conference Proceedings, 2022.
 """
+
+
+class TestBibliographyExtraction:
+    """Test suite for bibliography extraction from academic papers."""
     
     def test_extract_basic_references(self, sample_reference_text: str):
         """Test extraction of basic bibliography references."""
@@ -311,7 +272,7 @@ class TestBibliographyRobustness:
         
         # Test medium input (simulate typical paper references)
         medium_input = "\n".join([
-            f"{i}. Author {i}. Title {i}. Journal {i}, {2020 + i}."
+            f"{i}. Author {i}. Title {i}. Journal {i}, {2000 + i}."
             for i in range(1, 21)
         ])
         entries = extract_bibliography_from_text(medium_input)

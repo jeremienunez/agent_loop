@@ -4,6 +4,10 @@
 .PHONY: all clean help hrm-paper convert-pdfs setup install-deps
 .DEFAULT_GOAL := help
 
+# The templates are written with echo: sh is dash on Debian and turns \b and \t into
+# control characters (\begin became <backspace>egin)
+SHELL := /bin/bash
+
 # Variables
 LATEX := pdflatex
 BIBTEX := bibtex
@@ -46,8 +50,8 @@ setup: ## Setup LaTeX compilation environment
 	@echo "$(GREEN)[SETUP]$(NC) Creating LaTeX directory structure..."
 	@mkdir -p $(OUTPUT_DIR) $(SOURCES_DIR) figures bibliography
 	@echo "$(GREEN)[SETUP]$(NC) Checking LaTeX installation..."
-	@which pdflatex > /dev/null || (echo "$(RED)[ERROR]$(NC) pdflatex not found. Install texlive-latex-extra" && exit 1)
-	@which bibtex > /dev/null || (echo "$(RED)[ERROR]$(NC) bibtex not found. Install texlive-bibtex-extra" && exit 1)
+	@which pdflatex > /dev/null || (echo "$(RED)[ERROR]$(NC) pdflatex not found. Install texlive-latex-extra" >&2 && exit 1)
+	@which bibtex > /dev/null || (echo "$(RED)[ERROR]$(NC) bibtex not found. Install texlive-bibtex-extra" >&2 && exit 1)
 	@echo "$(GREEN)[SUCCESS]$(NC) LaTeX environment ready!"
 
 install-deps: ## Install LaTeX dependencies (Ubuntu/Debian)
