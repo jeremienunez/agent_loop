@@ -11,8 +11,9 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator, Dict, Any, Optional
 from unittest.mock import AsyncMock, MagicMock
 import pytest
+import pytest_asyncio
 import httpx
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 # Add parent directory to path for imports  
 import sys
@@ -83,29 +84,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list) -> None:
 
 
 # ============================================================================
-# Event Loop Configuration
-# ============================================================================
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create an instance of the default event loop for the test session."""
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
-
-
-# ============================================================================
 # HTTP Client Fixtures
 # ============================================================================
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture
 async def test_client() -> AsyncGenerator[AsyncClient, None]:
-    """Create a test HTTP client for the FastAPI application."""
-    async with AsyncClient(app=app, base_url="http://test") as client:
-        yield client
+    """Create a test HTTP client for the FastAPI application, services started."""
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            yield client
 
 
-@pytest.fixture(scope="function")
+@pytest_asyncio.fixture
 async def http_client() -> AsyncGenerator[httpx.AsyncClient, None]:
     """Create a fresh HTTP client for each test."""
     async with httpx.AsyncClient() as client:
@@ -345,7 +335,7 @@ def requires_ollama():
     pytest.importorskip("ollama", reason="Ollama not available")
 
 
-@pytest.fixture(scope="function")
+@pytest_asyncio.fixture
 async def wait_for_service():
     """Utility to wait for services to be ready."""
     async def _wait_for_service(
@@ -376,7 +366,7 @@ async def wait_for_service():
 # Cleanup Fixtures
 # ============================================================================
 
-@pytest.fixture(autouse=True)
+@pytest_asyncio.fixture(autouse=True)
 async def cleanup_after_test():
     """Cleanup resources after each test."""
     yield

@@ -15,6 +15,7 @@ import time
 from typing import Dict, List, Any, Tuple
 from unittest.mock import MagicMock, patch, AsyncMock
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 import pytest
@@ -135,7 +136,8 @@ class TestModelComparison:
         base_score = 0.5
         
         # Longer outputs generally indicate more detailed responses
-        length_bonus = min(output.shape[-1] / 10, 0.3)
+        # (at / 10 the cap was reached from 3 tokens on: 4- and 6-token outputs scored alike)
+        length_bonus = min(output.shape[-1] / 20, 0.3)
         
         # Category-specific bonuses
         category_bonuses = {
@@ -192,6 +194,11 @@ class TestModelComparison:
         prompt = "Explain photosynthesis in simple terms"
         num_runs = 5
         
+        # The baseline drifts from one run to the next, the fine-tuned model does not
+        baseline_model.generate.side_effect = [
+            torch.tensor([[101, 102, 103 + 10 * run, 104 + 10 * run]]) for run in range(num_runs)
+        ]
+        
         # Generate multiple responses from each model
         baseline_responses = []
         finetuned_responses = []
@@ -209,17 +216,17 @@ class TestModelComparison:
             "Fine-tuned model should produce more consistent outputs"
     
     def _calculate_consistency(self, responses: List[torch.Tensor]) -> float:
-        """Calculate consistency score for a set of responses."""
-        # Mock consistency calculation
-        # In reality, would use embedding similarity or other metrics
+        """Calculate consistency score: mean token overlap between every pair of responses."""
         if len(responses) < 2:
             return 1.0
         
-        # Simulate: fine-tuned models have less variance
-        base_consistency = 0.7
-        variance_penalty = np.random.uniform(0, 0.2)
+        token_sets = [set(response.flatten().tolist()) for response in responses]
+        overlaps = [
+            len(first & second) / len(first | second)
+            for first, second in combinations(token_sets, 2)
+        ]
         
-        return base_consistency - variance_penalty
+        return float(np.mean(overlaps))
 
 
 class TestPerformanceMetrics:

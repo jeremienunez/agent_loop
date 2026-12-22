@@ -66,6 +66,8 @@ General utility scripts and tools.
 - `sync_logs.sh` - Log synchronization across nodes
 - `update_model.sh` - Model update and deployment
 - `test_agent_instruct.py` - Agent instruction testing
+- `check_dataset_formatting.py` - Prints how agent_instruct samples are formatted (needs the external dataset drive)
+- `check_finetuned_model.py` - Runs sample prompts on a fine-tuned checkpoint (needs a GPU and a trained model)
 - `test_new_architecture.py` - Architecture validation tests
 - `demo_download.py` - Download demonstration script
 - `start_new_app.py` - Application initialization helper

@@ -6,7 +6,7 @@
 .DEFAULT_GOAL := help
 
 # Variables
-PYTHON := python3.13
+PYTHON ?= python3
 PIP := $(PYTHON) -m pip
 PYTEST := $(PYTHON) -m pytest
 DOCKER := docker
@@ -42,11 +42,15 @@ install: ## Install dependencies and setup development environment
 	@echo "$(BLUE)[SETUP]$(NC) Installing Python dependencies..."
 	$(PIP) install --upgrade pip
 	$(PIP) install -r requirements.txt
+	$(PIP) install --no-deps -e .
 	@echo "$(BLUE)[SETUP]$(NC) Installing pre-commit hooks..."
 	pre-commit install
 	@echo "$(BLUE)[SETUP]$(NC) Installing Playwright browsers..."
 	playwright install --with-deps chromium
 	@echo "$(GREEN)[SUCCESS]$(NC) Development environment ready!"
+
+install-dev: ## Install the API, CLI and test tools only (no GPU, no training libraries)
+	$(PIP) install -e ".[dev]"
 
 install-prod: ## Install production dependencies only
 	$(PIP) install --upgrade pip
@@ -99,7 +103,7 @@ security: ## Run security analysis
 test: ## Run full test suite
 	@echo "$(BLUE)[TEST]$(NC) Running full test suite..."
 	$(PYTEST) tests/ \
-		--cov=core --cov=inference --cov=plugins --cov=training \
+		--cov=agent --cov=models --cov=monitoring \
 		--cov-report=term-missing \
 		--cov-report=html:htmlcov \
 		--cov-report=xml:coverage.xml \
@@ -109,7 +113,7 @@ test: ## Run full test suite
 test-unit: ## Run only unit tests
 	@echo "$(BLUE)[TEST]$(NC) Running unit tests..."
 	$(PYTEST) tests/ -m "unit" \
-		--cov=core --cov=inference --cov=plugins --cov=training \
+		--cov=agent --cov=models --cov=monitoring \
 		--cov-report=term-missing \
 		-v
 
@@ -127,7 +131,7 @@ test-performance: ## Run performance benchmarks
 test-parallel: ## Run tests in parallel
 	@echo "$(BLUE)[TEST]$(NC) Running tests in parallel..."
 	$(PYTEST) tests/ -n auto \
-		--cov=core --cov=inference --cov=plugins --cov=training \
+		--cov=agent --cov=models --cov=monitoring \
 		--cov-report=term-missing
 
 test-watch: ## Run tests in watch mode

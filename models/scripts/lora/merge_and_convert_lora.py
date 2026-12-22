@@ -96,7 +96,7 @@ def convert_to_gguf(model_path: str, output_gguf: str, quantization: str = "q4_k
 
 def create_modelfile(model_name: str, gguf_path: str):
     """Crée un Modelfile pour Ollama"""
-    modelfile_content = f"""FROM {gguf_path}
+    modelfile_content = f'''FROM {gguf_path}
 
 # Modèle Gemma-3N avec entraînement HRM
 # Entraîné sur GSM8K pour le raisonnement hiérarchique
@@ -106,15 +106,15 @@ PARAMETER top_p 0.9
 PARAMETER top_k 40
 PARAMETER repeat_penalty 1.1
 
-TEMPLATE """{{ .System }}
-{{ .Prompt }}"""
+TEMPLATE """{{{{ .System }}}}
+{{{{ .Prompt }}}}"""
 
 SYSTEM """You are an AI assistant trained in hierarchical reasoning. Break down complex problems into clear steps:
 1. ANALYZE - Understand the problem
 2. PLAN - Break into sub-tasks  
 3. EXECUTE - Step-by-step solution
 4. VERIFY - Check the result"""
-"""
+'''
     
     modelfile_path = f"/home/jerem/agent_loop/models/ollama/{model_name}.Modelfile"
     os.makedirs(os.path.dirname(modelfile_path), exist_ok=True)

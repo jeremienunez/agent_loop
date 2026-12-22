@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-import pytest
 from datetime import datetime, timezone, timedelta
-from httpx import AsyncClient
-import jwt
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 
 from agent_loop.models.inference.api import app
 
 
-@pytest.fixture(scope="module")
+@pytest_asyncio.fixture
 async def client() -> AsyncClient:
-    """Create async HTTP client for testing."""
-    async with AsyncClient(app=app, base_url="http://test") as ac:
-        yield ac
+    """Create async HTTP client for testing, with the app services started."""
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            yield ac
 
 
 @pytest.fixture(scope="module")
@@ -40,7 +42,7 @@ async def test_health_endpoint(client):
 
 @pytest.mark.asyncio
 async def test_ready_endpoint(client):
-    response = await client.get("/ready")
+    response = await client.get("/health/ready")
     if response.status_code == 503:
         # Service not ready - expected when dependencies are not available
         json_response = response.json()
@@ -56,14 +58,14 @@ async def test_ready_endpoint(client):
 async def test_run_agent(client, token):
     # Test the actual /run-agent endpoint without authentication for now
     payload = {"instruction": "Analyze this test prompt and provide insights"}
-    response = await client.post("/run-agent", json=payload)
+    response = await client.post("/agents/run-agent", json=payload)
     
     json_response = response.json()
     
     if response.status_code == 503:
         # Service not ready (Ollama not available) - this is expected in test environment
-        assert json_response["success"] is False
-        assert "error" in json_response
+        assert json_response["error"] == "Ollama service is not available"
+        assert "correlation_id" in json_response
     else:
         assert response.status_code == 200
         assert json_response["success"] is True
@@ -81,7 +83,7 @@ async def test_run_agent_with_options(client):
         "max_tokens": 512,
         "system_prompt": "You are a creative storyteller."
     }
-    response = await client.post("/run-agent", json=payload)
+    response = await client.post("/agents/run-agent", json=payload)
     json_response = response.json()
     
     # Should handle the request gracefully even if Ollama is not available
@@ -90,7 +92,7 @@ async def test_run_agent_with_options(client):
         assert json_response["success"] is True
         assert "inference_metrics" in json_response
     else:
-        assert json_response["success"] is False
+        assert json_response["error"] == "Ollama service is not available"
 
 
 @pytest.mark.asyncio
@@ -101,8 +103,8 @@ async def test_ollama_health_endpoint(client):
     # Expected to fail in test environment without Ollama
     if response.status_code == 503:
         json_response = response.json()
-        assert "detail" in json_response
-        assert "not available" in json_response["detail"]
+        assert json_response["detail"] == {"status_code": 503}
+        assert "not available" in json_response["error"]
     else:
         assert response.status_code == 200
         json_response = response.json()
@@ -142,12 +144,12 @@ async def test_run_agent_validation(client):
     """Test input validation for run-agent endpoint."""
     # Test with empty instruction
     payload = {"instruction": ""}
-    response = await client.post("/run-agent", json=payload)
+    response = await client.post("/agents/run-agent", json=payload)
     assert response.status_code == 422  # Validation error
     
     # Test with too long instruction
     payload = {"instruction": "x" * 3000}
-    response = await client.post("/run-agent", json=payload)
+    response = await client.post("/agents/run-agent", json=payload)
     assert response.status_code == 422  # Validation error
     
     # Test with invalid temperature
@@ -155,6 +157,6 @@ async def test_run_agent_validation(client):
         "instruction": "Test prompt",
         "temperature": 2.0  # Should be between 0.0 and 1.0
     }
-    response = await client.post("/run-agent", json=payload)
+    response = await client.post("/agents/run-agent", json=payload)
     assert response.status_code == 422  # Validation error
 

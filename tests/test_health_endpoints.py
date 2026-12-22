@@ -5,9 +5,11 @@ from datetime import datetime, timezone
 from typing import Dict, Any
 from unittest.mock import AsyncMock, patch
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from fastapi import status
 
+from agent_loop.models.inference.api import app
+from agent_loop.models.inference.services.dependencies import get_health_service
 from agent_loop.models.inference.services.health import HealthService
 
 
@@ -240,16 +242,26 @@ async def test_health_service_startup_check_timeout(mock_wait_for, health_servic
 @pytest.mark.asyncio
 async def test_health_endpoint_handles_service_errors(test_client: AsyncClient):
     """Test health endpoint gracefully handles service errors."""
-    with patch('inference.services.dependencies.get_health_service') as mock_get_service:
-        # Mock service that raises exception
-        mock_service = AsyncMock()
-        mock_service.basic_health_check.side_effect = Exception("Service error")
-        mock_get_service.return_value = mock_service
-        
-        response = await test_client.get("/health")
-        
-        # Should still return some response, not crash
-        assert response.status_code in [200, 500, 503]
+    # Mock service that raises exception
+    mock_service = AsyncMock()
+    mock_service.basic_health_check.side_effect = Exception("Service error")
+    app.dependency_overrides[get_health_service] = lambda: mock_service
+    
+    try:
+        # Starlette re-raises the error after answering, as a real server would log it
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/health")
+    finally:
+        app.dependency_overrides.pop(get_health_service)
+    
+    # Should answer with the standard error format, without leaking the message
+    assert response.status_code == 500
+    assert response.json()["error"] == "Internal server error"
+    assert "Service error" not in response.text
+    
+    # And the application still serves the next request
+    assert (await test_client.get("/health")).status_code == 200
 
 
 @pytest.mark.unit

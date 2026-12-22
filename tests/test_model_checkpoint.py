@@ -30,74 +30,75 @@ from transformers import (
 from agent_loop.models.training.qlora.qlora_config import QLoRAConfig, GEMMA_3N_CONFIG
 
 
+@pytest.fixture
+def mock_checkpoint_dir(tmp_path):
+    """Create a mock checkpoint directory structure."""
+    checkpoint_dir = tmp_path / "test_checkpoint"
+    checkpoint_dir.mkdir()
+    
+    # Create adapter config
+    adapter_config = {
+        "r": 32,
+        "lora_alpha": 64,
+        "target_modules": ["q_proj", "v_proj"],
+        "lora_dropout": 0.05,
+        "bias": "none",
+        "task_type": "CAUSAL_LM",
+        "inference_mode": False,
+        "revision": None,
+        "use_rslora": False,
+        "init_lora_weights": True
+    }
+    
+    with open(checkpoint_dir / "adapter_config.json", "w") as f:
+        json.dump(adapter_config, f)
+    
+    # Create adapter model (mock weights)
+    adapter_model_path = checkpoint_dir / "adapter_model.safetensors"
+    # In a real test, we'd save actual tensor data here
+    adapter_model_path.touch()
+    
+    # Create training info
+    training_info = {
+        "model_name": "google/gemma-3n-e4b",
+        "training_time": 3600.5,
+        "final_loss": 0.45,
+        "total_steps": 1000,
+        "timestamp": "2025-07-30 10:00:00",
+        "config": {
+            "lora_rank": 32,
+            "lora_alpha": 64,
+            "batch_size_effective": 16,
+            "learning_rate": 2e-4
+        }
+    }
+    
+    with open(checkpoint_dir / "training_info.json", "w") as f:
+        json.dump(training_info, f)
+    
+    # Create trainer state
+    trainer_state = {
+        "best_metric": 0.45,
+        "best_model_checkpoint": str(checkpoint_dir),
+        "epoch": 3.0,
+        "global_step": 1000,
+        "is_local_process_zero": True,
+        "is_world_process_zero": True,
+        "log_history": [
+            {"loss": 1.2, "step": 100},
+            {"loss": 0.8, "step": 500},
+            {"loss": 0.45, "step": 1000}
+        ]
+    }
+    
+    with open(checkpoint_dir / "trainer_state.json", "w") as f:
+        json.dump(trainer_state, f)
+    
+    return checkpoint_dir
+
+
 class TestCheckpointLoading:
     """Test checkpoint loading functionality."""
-    
-    @pytest.fixture
-    def mock_checkpoint_dir(self, tmp_path):
-        """Create a mock checkpoint directory structure."""
-        checkpoint_dir = tmp_path / "test_checkpoint"
-        checkpoint_dir.mkdir()
-        
-        # Create adapter config
-        adapter_config = {
-            "r": 32,
-            "lora_alpha": 64,
-            "target_modules": ["q_proj", "v_proj"],
-            "lora_dropout": 0.05,
-            "bias": "none",
-            "task_type": "CAUSAL_LM",
-            "inference_mode": False,
-            "revision": None,
-            "use_rslora": False,
-            "init_lora_weights": True
-        }
-        
-        with open(checkpoint_dir / "adapter_config.json", "w") as f:
-            json.dump(adapter_config, f)
-        
-        # Create adapter model (mock weights)
-        adapter_model_path = checkpoint_dir / "adapter_model.safetensors"
-        # In a real test, we'd save actual tensor data here
-        adapter_model_path.touch()
-        
-        # Create training info
-        training_info = {
-            "model_name": "google/gemma-3n-e4b",
-            "training_time": 3600.5,
-            "final_loss": 0.45,
-            "total_steps": 1000,
-            "timestamp": "2025-07-30 10:00:00",
-            "config": {
-                "lora_rank": 32,
-                "lora_alpha": 64,
-                "batch_size_effective": 16,
-                "learning_rate": 2e-4
-            }
-        }
-        
-        with open(checkpoint_dir / "training_info.json", "w") as f:
-            json.dump(training_info, f)
-        
-        # Create trainer state
-        trainer_state = {
-            "best_metric": 0.45,
-            "best_model_checkpoint": str(checkpoint_dir),
-            "epoch": 3.0,
-            "global_step": 1000,
-            "is_local_process_zero": True,
-            "is_world_process_zero": True,
-            "log_history": [
-                {"loss": 1.2, "step": 100},
-                {"loss": 0.8, "step": 500},
-                {"loss": 0.45, "step": 1000}
-            ]
-        }
-        
-        with open(checkpoint_dir / "trainer_state.json", "w") as f:
-            json.dump(trainer_state, f)
-        
-        return checkpoint_dir
     
     @pytest.mark.asyncio
     async def test_load_checkpoint_metadata(self, mock_checkpoint_dir):
@@ -421,17 +422,15 @@ class TestCheckpointSecurity:
         ]
         
         for malicious_path in malicious_paths:
-            # Normalize and validate path
-            try:
-                full_path = base_dir / malicious_path
-                resolved_path = full_path.resolve()
-                
-                # Check if resolved path is within base directory
-                assert not str(resolved_path).startswith(str(base_dir.resolve())), \
-                    f"Path traversal not prevented for: {malicious_path}"
-            except (ValueError, OSError):
-                # Path resolution failed, which is good
-                pass
+            # Normalize the path: "\\" only separates directories on Windows
+            full_path = base_dir / malicious_path.replace("\\", "/")
+            
+            # Once resolved it must be recognised as outside the base directory
+            assert not full_path.resolve().is_relative_to(base_dir.resolve()), \
+                f"Path traversal not detected for: {malicious_path}"
+        
+        # While a real checkpoint name stays inside
+        assert (base_dir / "epoch_1").resolve().is_relative_to(base_dir.resolve())
     
     @pytest.mark.asyncio
     async def test_checkpoint_file_size_limits(self, mock_checkpoint_dir):

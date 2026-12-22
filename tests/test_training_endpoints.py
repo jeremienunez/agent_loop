@@ -8,15 +8,16 @@ These tests validate the training API endpoints for async fine-tuning jobs:
 - DELETE /training/train/{job_id} - Cancel training job
 - GET /training/train/{job_id}/logs - Get training logs
 """
-import asyncio
-import json
-import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, Mock, patch
+from pathlib import Path
+from typing import Iterator
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+import yaml
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from agent_loop.models.inference.models.schemas import (
     TrainingRequest, 
@@ -25,7 +26,18 @@ from agent_loop.models.inference.models.schemas import (
     TrainingJobsListResponse
 )
 from agent_loop.models.inference.routers.training import router as training_router
-from agent_loop.models.inference.services.training import TrainingService, JobStatus
+from agent_loop.models.inference.services.dependencies import get_training_service
+from agent_loop.models.inference.services.training import TrainingService
+
+
+@contextmanager
+def override_training_service(app: FastAPI, service: Mock) -> Iterator[None]:
+    """Serve `service` wherever the router depends on get_training_service."""
+    app.dependency_overrides[get_training_service] = lambda: service
+    try:
+        yield
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -104,8 +116,8 @@ class TestTrainingJobSubmission:
     @pytest.mark.asyncio
     async def test_submit_training_job_success(self, training_app, mock_training_service):
         """Test successful training job submission."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 request_data = {
                     "base_model": "gemma:3n-e2b",
                     "dataset_path": "/data/test_dataset.jsonl",
@@ -136,8 +148,8 @@ class TestTrainingJobSubmission:
         """Test training job submission with validation errors."""
         mock_training_service.submit_training_job.side_effect = ValueError("Invalid dataset path")
         
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 request_data = {
                     "base_model": "gemma:3n-e2b",
                     "dataset_path": "/invalid/path.jsonl",
@@ -151,17 +163,19 @@ class TestTrainingJobSubmission:
                 assert "Invalid training request" in data["detail"]
     
     @pytest.mark.asyncio
-    async def test_submit_training_job_missing_fields(self, training_app):
+    async def test_submit_training_job_missing_fields(self, training_app, mock_training_service):
         """Test training job submission with missing required fields."""
-        async with AsyncClient(app=training_app, base_url="http://test") as client:
-            request_data = {
-                "base_model": "gemma:3n-e2b"
-                # Missing dataset_path
-            }
-            
-            response = await client.post("/training/train", json=request_data)
-            
-            assert response.status_code == 422  # Validation error
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
+                request_data = {
+                    "base_model": "gemma:3n-e2b"
+                    # Missing dataset_path
+                }
+                
+                response = await client.post("/training/train", json=request_data)
+                
+                assert response.status_code == 422  # Validation error
+                mock_training_service.submit_training_job.assert_not_called()
 
 
 class TestTrainingJobStatus:
@@ -170,8 +184,8 @@ class TestTrainingJobStatus:
     @pytest.mark.asyncio
     async def test_get_training_status_success(self, training_app, mock_training_service):
         """Test successful training status retrieval."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/train/test_job_123/status")
                 
                 assert response.status_code == 200
@@ -190,8 +204,8 @@ class TestTrainingJobStatus:
         """Test training status for non-existent job."""
         mock_training_service.get_job_status.return_value = None
         
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/train/nonexistent_job/status")
                 
                 assert response.status_code == 404
@@ -205,8 +219,8 @@ class TestTrainingJobsList:
     @pytest.mark.asyncio
     async def test_list_training_jobs_success(self, training_app, mock_training_service):
         """Test successful training jobs listing."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/jobs")
                 
                 assert response.status_code == 200
@@ -226,8 +240,8 @@ class TestTrainingJobsList:
     @pytest.mark.asyncio
     async def test_list_training_jobs_with_pagination(self, training_app, mock_training_service):
         """Test training jobs listing with pagination parameters."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/jobs?page=2&per_page=5&status=running")
                 
                 assert response.status_code == 200
@@ -242,8 +256,8 @@ class TestTrainingJobCancellation:
     @pytest.mark.asyncio
     async def test_cancel_training_job_success(self, training_app, mock_training_service):
         """Test successful training job cancellation."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.delete("/training/train/test_job_123")
                 
                 assert response.status_code == 200
@@ -260,8 +274,8 @@ class TestTrainingJobCancellation:
         mock_training_service.cancel_job.return_value = False
         mock_training_service.get_job_status.return_value = None
         
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.delete("/training/train/nonexistent_job")
                 
                 assert response.status_code == 404
@@ -273,8 +287,8 @@ class TestTrainingJobLogs:
     @pytest.mark.asyncio
     async def test_get_training_logs_success(self, training_app, mock_training_service):
         """Test successful training logs retrieval."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/train/test_job_123/logs")
                 
                 assert response.status_code == 200
@@ -288,8 +302,8 @@ class TestTrainingJobLogs:
     @pytest.mark.asyncio  
     async def test_get_training_logs_with_limit(self, training_app, mock_training_service):
         """Test training logs with custom limit."""
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/train/test_job_123/logs?limit=50")
                 
                 assert response.status_code == 200
@@ -301,8 +315,8 @@ class TestTrainingJobLogs:
         """Test logs retrieval for non-existent job."""
         mock_training_service.get_job_status.return_value = None
         
-        with patch('inference.routers.training.get_training_service', return_value=mock_training_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_training_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 response = await client.get("/training/train/nonexistent_job/logs")
                 
                 assert response.status_code == 404
@@ -340,8 +354,8 @@ class TestTrainingServiceIntegration:
         mock_service.get_job_status = AsyncMock(side_effect=status_progression)
         mock_service.cancel_job = AsyncMock(return_value=True)
         
-        with patch('inference.routers.training.get_training_service', return_value=mock_service):
-            async with AsyncClient(app=training_app, base_url="http://test") as client:
+        with override_training_service(training_app, mock_service):
+            async with AsyncClient(transport=ASGITransport(app=training_app), base_url="http://test") as client:
                 # Submit job
                 submit_response = await client.post("/training/train", json={
                     "base_model": "gemma:3n-e2b",
@@ -363,8 +377,6 @@ class TestTrainingServiceDependency:
     def test_training_service_creation(self):
         """Test that training service can be created with proper dependencies."""
         # This would test the actual get_training_service dependency
-        from inference.services.dependencies import get_training_service
-        
         # For now, we'll just check that the function exists
         # In a full implementation, this would test actual service instantiation
         assert callable(get_training_service)
@@ -414,18 +426,30 @@ class TestDockerTrainingIntegration:
     @pytest.mark.asyncio
     async def test_docker_compose_training_config(self):
         """Test that docker-compose.training.yml is properly configured."""
-        # This would test actual Docker integration
-        # For Sprint 2, we'll simulate the test structure
+        # Static check: starting the services needs Docker, an NVIDIA GPU and the models
+        repo_root = Path(__file__).parent.parent
+        compose_file = repo_root / "infrastructure" / "docker" / "docker-compose.training.yml"
+        compose = yaml.safe_load(compose_file.read_text())
         
-        # In a full implementation, this would:
-        # 1. Start docker-compose.training.yml services
-        # 2. Wait for services to be healthy
-        # 3. Submit a test training job
-        # 4. Monitor job progression
-        # 5. Verify output artifacts
-        # 6. Clean up containers
+        training = compose["services"]["qlora-training"]
+        assert training["build"]["target"] == "training"
+        assert "AS training\n" in (repo_root / "Dockerfile").read_text()
         
-        pass  # Placeholder for actual Docker integration test
+        devices = training["deploy"]["resources"]["reservations"]["devices"]
+        assert devices[0]["driver"] == "nvidia"
+        
+        # Every named volume and network the service uses must be declared
+        named_volumes = {
+            volume.split(":")[0] for volume in training["volumes"]
+            if not volume.startswith((".", "/"))
+        }
+        assert named_volumes <= set(compose["volumes"])
+        assert set(training["networks"]) <= set(compose["networks"])
+        
+        # Bind mounts must point to files that exist in the repository
+        for volume in training["volumes"]:
+            if volume.startswith("..") and volume.split(":")[0].endswith(".py"):
+                assert (compose_file.parent / volume.split(":")[0]).is_file()
 
 
 if __name__ == "__main__":
