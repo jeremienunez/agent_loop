@@ -24,6 +24,7 @@ from hypothesis import given, strategies as st, settings
 from sklearn.metrics import accuracy_score, f1_score, precision_recall_fscore_support
 from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
 from scipy.special import softmax
+from scipy.stats import entropy
 
 # Suppress NLTK warnings for tests
 warnings.filterwarnings("ignore", category=UserWarning, module="nltk")
@@ -86,15 +87,14 @@ class TestPerplexityMetrics:
     @settings(max_examples=10)
     def test_perplexity_bounds(self, seq_length, vocab_size):
         """Property-based test for perplexity bounds."""
-        # Generate random log probabilities
-        log_probs = np.log(np.random.dirichlet(np.ones(vocab_size), seq_length))
+        # Generate random next-token distributions
+        probs = np.random.dirichlet(np.ones(vocab_size), seq_length)
         
-        # Select one token per position
-        selected_log_probs = [log_probs[i, np.random.randint(vocab_size)] 
-                              for i in range(seq_length)]
+        # Expected negative log-likelihood of the tokens the model itself samples. One
+        # arbitrary token per position would not be bounded: it can be as unlikely as we like
+        avg_nll = np.mean(entropy(probs, axis=1))
         
         # Calculate perplexity
-        avg_nll = -np.mean(selected_log_probs)
         perplexity = np.exp(avg_nll)
         
         # Perplexity bounds
@@ -174,7 +174,12 @@ class TestBLEUScore:
         smoothing = SmoothingFunction().method1
         
         for refs, cand in zip(corpus_refs, corpus_cands):
-            score = sentence_bleu(refs, cand, smoothing_function=smoothing)
+            # These sentences are shorter than 4 words: count n-grams up to their length,
+            # or a perfect match is scored on 4-grams it cannot have
+            order = min(4, len(cand))
+            score = sentence_bleu(
+                refs, cand, weights=(1 / order,) * order, smoothing_function=smoothing
+            )
             individual_scores.append(score)
         
         # Corpus-level score (average)
@@ -217,7 +222,7 @@ class TestTaskSpecificMetrics:
             }
         
         # Verify search tool (most common) has good metrics
-        assert tool_metrics["search"]["recall"] == 1.0  # Found all searches
+        assert tool_metrics["search"]["recall"] == pytest.approx(2 / 3)  # One search predicted as browse
         assert tool_metrics["search"]["precision"] == 1.0  # No false positives
     
     @pytest.mark.asyncio
@@ -422,18 +427,21 @@ class TestPerformanceBenchmarks:
         prompt_lengths = [10, 50, 100, 500]
         results = []
         
-        for length in prompt_lengths:
-            result = benchmark.pedantic(
-                mock_inference,
-                args=(length,),
-                iterations=5,
-                rounds=2
-            )
-            results.append({
-                "prompt_length": length,
-                "avg_latency": benchmark.stats["mean"],
-                "tokens_per_second": 50 / benchmark.stats["mean"]
-            })
+        def run_all_lengths():
+            results.clear()
+            for length in prompt_lengths:
+                start_time = time.perf_counter()
+                for _ in range(5):
+                    mock_inference(length)
+                avg_latency = (time.perf_counter() - start_time) / 5
+                results.append({
+                    "prompt_length": length,
+                    "avg_latency": avg_latency,
+                    "tokens_per_second": 50 / avg_latency
+                })
+        
+        # The benchmark fixture runs once per test: it times the whole sweep
+        benchmark.pedantic(run_all_lengths, iterations=1, rounds=2)
         
         # Verify latency increases with prompt length
         latencies = [r["avg_latency"] for r in results]
@@ -448,12 +456,10 @@ class TestPerformanceBenchmarks:
         for batch_size in batch_sizes:
             start_time = time.time()
             
-            # Simulate batch processing
-            tokens_processed = 0
-            for _ in range(batch_size):
-                # Each sample generates ~50 tokens
-                tokens_processed += 50
-                time.sleep(0.01)  # Simulate processing
+            # Simulate batch processing: a fixed cost per batch, a small one per sample
+            # (one sleep per sample gave every batch size the same throughput)
+            tokens_processed = 50 * batch_size  # Each sample generates ~50 tokens
+            time.sleep(0.01 + 0.001 * batch_size)
             
             elapsed = time.time() - start_time
             throughput = tokens_processed / elapsed

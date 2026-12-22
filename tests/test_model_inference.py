@@ -465,7 +465,7 @@ class TestOllamaIntegration:
     """Test integration with Ollama service."""
     
     @pytest.mark.asyncio
-    @patch('inference.services.ollama.OllamaService')
+    @patch('agent_loop.models.inference.services.ollama.OllamaService')
     async def test_ollama_model_inference(self, mock_ollama_service):
         """Test inference using Ollama service."""
         # Mock Ollama service
