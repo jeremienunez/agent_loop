@@ -1,0 +1,73 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A clean clone installs without a GPU, and the CLI and the API start
+  install:
+    runs-on: ubuntu-latest
+    name: Clean install and startup
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the serving layer only
+        run: pip install -e .
+
+      - name: Start the CLI
+        run: |
+          agent-loop --help
+          agent-loop version
+
+      - name: Start the API and call it
+        run: |
+          agent-loop inference serve --host 127.0.0.1 --port 8000 &
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8000/health
+          curl --fail --silent --show-error http://127.0.0.1:8000/metrics > /dev/null
+
+  # Whole suite on CPU. The LaTeX tests have their own workflow (latex-documentation.yml).
+  tests:
+    runs-on: ubuntu-latest
+    name: Test suite (CPU)
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies (CPU build of PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[training,dev]"
+
+      - name: Run the tests
+        run: |
+          pytest tests/ \
+            --ignore=tests/test_latex_documentation.py \
+            --ignore=tests/test_latex_ci_integration.py \
+            --ignore=tests/unit/test_latex_bibliography_extraction.py
