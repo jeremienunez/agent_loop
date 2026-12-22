@@ -1,21 +1,22 @@
 """Security middleware for headers and basic protections."""
 import time
 import uuid
-from typing import Callable, Dict, List, Tuple, Any
+from typing import Dict, List, Tuple
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.types import ASGIApp
 import structlog
+
+from ..models.schemas import ErrorResponse
 
 logger = structlog.get_logger(__name__)
 
 
-class SecurityHeadersMiddleware:
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Middleware to add security headers to all responses."""
     
-    def __init__(self, app: Callable[..., Any]) -> None:
-        self.app = app
-    
-    async def __call__(self, request: Request, call_next: Callable[..., Any]) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response: Response = await call_next(request)
         
         # Security headers
@@ -29,19 +30,20 @@ class SecurityHeadersMiddleware:
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
         }
         
+        # Swagger UI and ReDoc (development only) load their assets from a CDN
+        if request.url.path in ("/docs", "/redoc"):
+            del security_headers["Content-Security-Policy"]
+        
         for header, value in security_headers.items():
             response.headers[header] = value
         
         return response
 
 
-class LoggingMiddleware:
+class LoggingMiddleware(BaseHTTPMiddleware):
     """Enhanced logging middleware with correlation IDs and metrics."""
     
-    def __init__(self, app: Callable[..., Any]) -> None:
-        self.app = app
-    
-    async def __call__(self, request: Request, call_next: Callable[..., Any]) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Add correlation IDs and log requests with enhanced context."""
         correlation_id = str(uuid.uuid4())
         request.state.correlation_id = correlation_id
@@ -100,19 +102,19 @@ class LoggingMiddleware:
             # Return proper error response
             return JSONResponse(
                 status_code=500,
-                content={
-                    "error": "Internal server error",
-                    "correlation_id": correlation_id
-                },
+                content=ErrorResponse(
+                    error="Internal server error",
+                    correlation_id=correlation_id
+                ).model_dump(),
                 headers={"X-Correlation-ID": correlation_id}
             )
 
 
-class RateLimitingMiddleware:
+class RateLimitingMiddleware(BaseHTTPMiddleware):
     """Simple in-memory rate limiting middleware."""
     
-    def __init__(self, app: Callable[..., Any], requests_per_minute: int = 60) -> None:
-        self.app = app
+    def __init__(self, app: ASGIApp, requests_per_minute: int = 60) -> None:
+        super().__init__(app)
         self.requests_per_minute = requests_per_minute
         self.request_counts: Dict[str, List[Tuple[float, int]]] = {}  # {ip: [(timestamp, count), ...]}
         self.cleanup_interval = 60  # seconds
@@ -160,7 +162,7 @@ class RateLimitingMiddleware:
         
         return total_requests >= self.requests_per_minute
     
-    async def __call__(self, request: Request, call_next: Callable[..., Any]) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Apply rate limiting based on client IP."""
         # Cleanup old requests periodically
         self._cleanup_old_requests()
@@ -185,10 +187,11 @@ class RateLimitingMiddleware:
             
             return JSONResponse(
                 status_code=429,
-                content={
-                    "error": "Rate limit exceeded",
-                    "detail": f"Maximum {self.requests_per_minute} requests per minute allowed"
-                },
+                content=ErrorResponse(
+                    error="Rate limit exceeded",
+                    detail={"requests_per_minute": self.requests_per_minute},
+                    correlation_id=getattr(request.state, "correlation_id", "unknown")
+                ).model_dump(),
                 headers={
                     "Retry-After": "60",
                     "X-RateLimit-Limit": str(self.requests_per_minute),

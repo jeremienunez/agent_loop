@@ -6,6 +6,7 @@ modernized agent loop with proper type safety and async patterns.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import time
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Dict, Any, Optional
@@ -87,11 +88,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list) -> None:
 # HTTP Client Fixtures
 # ============================================================================
 
+_client_numbers = itertools.count(1)
+
+
+def client_transport() -> ASGITransport:
+    """Transport with its own client address: the API limits the request rate per address."""
+    number = next(_client_numbers)
+    return ASGITransport(app=app, client=(f"192.0.2.{number}", 50000))
+
+
 @pytest_asyncio.fixture
 async def test_client() -> AsyncGenerator[AsyncClient, None]:
     """Create a test HTTP client for the FastAPI application, services started."""
     async with app.router.lifespan_context(app):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(transport=client_transport(), base_url="http://test") as client:
             yield client
 
 

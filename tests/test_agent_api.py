@@ -4,16 +4,18 @@ from datetime import datetime, timezone, timedelta
 
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from agent_loop.models.inference.api import app
+
+from .conftest import client_transport
 
 
 @pytest_asyncio.fixture
 async def client() -> AsyncClient:
     """Create async HTTP client for testing, with the app services started."""
     async with app.router.lifespan_context(app):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        async with AsyncClient(transport=client_transport(), base_url="http://test") as ac:
             yield ac
 
 

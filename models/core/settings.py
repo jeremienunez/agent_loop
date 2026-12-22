@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     ollama_model: str = Field(default="gemma3n:e2b", description="Ollama model served by the API")
     groupthink_runs: int = Field(default=4, ge=2, le=8, description="Model runs per groupthink request")
 
+    rate_limit_per_minute: int = Field(default=60, ge=1, description="API requests allowed per client IP and minute")
+
     # Paths - Following PROJECT_STRUCTURE.md
     # Datasets should be stored in models/datasets/ and link to external SSD
     data_dir: Path = Field(default=Path("models/datasets"), description="Data directory")
