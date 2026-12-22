@@ -3,7 +3,8 @@
 
 # Set environment variables
 export PYTHONPATH=/home/jerem/agent_loop:$PYTHONPATH
-export HF_TOKEN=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
+: "${HF_TOKEN:?Définis HF_TOKEN dans ton environnement avant de lancer ce script}"
+export HF_TOKEN
 
 # Model and dataset paths
 MODEL_PATH="/media/jerem/jeux&travail/ml_models/hub/models--google--gemma-3n-e4b/snapshots/af70430f84ea4d7ac191aaa2bd8e14d2a5e8f6ee"

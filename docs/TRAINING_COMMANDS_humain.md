@@ -4,7 +4,7 @@
 - **Cache HuggingFace** : `/media/jerem/641C8D6C1C8D3A56/hf_cache`
 - **Modèles** : `/media/jerem/jeux&travail/ml_models/`
 - **Datasets** : `/media/jerem/jeux&travail/datasets/agent_instruct/data`
-- **Token HF** : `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`
+- **Token HF** : variable d'environnement `HF_TOKEN`, jamais dans le dépôt
 
 ## Entraînement complet (100 steps)
 ```bash
