@@ -107,6 +107,9 @@ def mock_training_service():
     # Mock job cancellation
     service.cancel_job = AsyncMock(return_value=True)
     
+    # Mock job logs: 250 lines in the file, the last two returned
+    service.read_job_logs = Mock(return_value=(["step 149", "step 150"], 250))
+    
     return service
 
 
@@ -294,10 +297,11 @@ class TestTrainingJobLogs:
                 assert response.status_code == 200
                 data = response.json()
                 assert data["job_id"] == "test_job_123"
-                assert "logs" in data
-                assert "total_entries" in data
-                assert "limit" in data
-                assert "note" in data  # WebSocket note
+                assert data["logs"] == ["step 149", "step 150"]
+                assert data["total_entries"] == 250
+                assert data["limit"] == 100
+                assert "note" in data
+                mock_training_service.read_job_logs.assert_called_once_with("test_job_123", 100)
     
     @pytest.mark.asyncio  
     async def test_get_training_logs_with_limit(self, training_app, mock_training_service):

@@ -71,12 +71,11 @@ training_requests_total = Counter(
     Submit a new fine-tuning job for background execution.
     
     The job will be queued and executed asynchronously. Use the returned job_id 
-    to track progress via the status endpoint or WebSocket connection.
+    to track progress via the status and logs endpoints.
     
     Features:
-    - Async background execution with BackgroundTasks
-    - Real-time progress tracking
-    - WebSocket log streaming
+    - Async background execution with BackgroundTasks, one process per job
+    - Progress and metrics as reported by the training process
     - Webhook notifications on completion
     - Checkpoint management
     """,
@@ -265,7 +264,7 @@ async def list_training_jobs(
     status: Optional[str] = Query(
         None, 
         description="Filter by job status",
-        regex="^(queued|running|completed|failed|cancelled)$"
+        pattern="^(queued|running|completed|failed|cancelled)$"
     ),
     training_service: TrainingService = Depends(get_training_service)
 ) -> TrainingJobsListResponse:
@@ -423,7 +422,7 @@ async def cancel_training_job(
     description="""
     Get training logs for a specific job.
     
-    Returns recent log entries. For real-time streaming, use the WebSocket endpoint.
+    Returns the last lines of the job's log file.
     """,
     response_description="Training job logs"
 )
@@ -454,18 +453,7 @@ async def get_training_logs(
                 detail=f"Training job not found: {job_id}"
             )
         
-        # For now, return a placeholder response
-        # In a full implementation, this would read from log files
-        logs = [
-            {
-                "timestamp": "2025-01-28T10:30:00Z",
-                "level": "INFO", 
-                "message": f"Training job {job_id} logs - implement log file reading",
-                "step": None,
-                "epoch": None,
-                "metrics": None
-            }
-        ]
+        logs, total_entries = training_service.read_job_logs(job_id, limit)
         
         training_requests_total.labels(
             method="GET", 
@@ -478,9 +466,9 @@ async def get_training_logs(
             content={
                 "job_id": job_id,
                 "logs": logs,
-                "total_entries": len(logs),
+                "total_entries": total_entries,
                 "limit": limit,
-                "note": "For real-time logs, use WebSocket endpoint"
+                "note": "Last lines written by the job; call again to follow a running one"
             }
         )
         

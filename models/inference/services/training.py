@@ -4,36 +4,58 @@ Training service for async fine-tuning jobs with proper state management.
 This service handles:
 - Job queuing and execution with BackgroundTasks
 - Real-time status tracking with thread-safe state management
-- Integration with the training module for actual fine-tuning
-- WebSocket log streaming support
+- Integration with the training module for actual fine-tuning, in its own process
+- Job logs and progress, read from the files that process writes
 - Proper error handling and resource cleanup
 """
 import asyncio
 import json
 import os
-import time
+import subprocess
+import sys
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from typing import Dict, List, Optional, Any, AsyncGenerator, Callable
+from typing import Dict, List, Optional, Any, Tuple
 
 import httpx
 import structlog
 from fastapi import BackgroundTasks
 
+from agent_loop.models.core.settings import settings
 from ..models.schemas import (
     TrainingRequest, 
     TrainingResponse, 
     TrainingStatusResponse,
-    TrainingLogEntry,
     TrainingJobsListResponse
 )
 
 logger = structlog.get_logger(__name__)
+
+# Names used by Ollama for the models qlora_finetune.py has a configuration for
+MODEL_CONFIGS = {
+    "gemma:3n-e2b": "gemma-3n-e2b",
+    "gemma3n:e2b": "gemma-3n-e2b",
+    "gemma-3n-e2b": "gemma-3n-e2b",
+    "gemma:3n-e4b": "gemma-3n-e4b",
+    "gemma3n:e4b": "gemma-3n-e4b",
+    "gemma-3n-e4b": "gemma-3n-e4b",
+}
+
+# training_config key -> option of qlora_finetune.py
+TRAINING_OPTIONS = {
+    "epochs": "--num-epochs",
+    "max_steps": "--max-steps",
+    "batch_size": "--batch-size",
+    "learning_rate": "--learning-rate",
+    "lora_r": "--lora-r",
+    "lora_alpha": "--lora-alpha",
+    "max_seq_length": "--max-seq-length",
+}
 
 
 class JobStatus(str, Enum):
@@ -57,7 +79,7 @@ class TrainingJob:
         self.completed_at: Optional[datetime] = None
         
         # Progress tracking
-        self.current_epoch = 0
+        self.current_epoch = 0.0
         self.total_epochs = request.training_config.get("epochs", 3)
         self.current_step = 0
         self.total_steps = 0
@@ -73,37 +95,33 @@ class TrainingJob:
         self.checkpoint_path: Optional[str] = None
         self.logs_path: Optional[str] = None
         
-        # WebSocket log streaming
-        self.log_queue: asyncio.Queue = asyncio.Queue()
-        self.websocket_clients: List[Any] = []  # WebSocket connections
-        
         # Thread safety
         self._lock = Lock()
     
     def update_progress(
         self, 
-        current_epoch: int, 
+        epoch: float, 
         current_step: int, 
         total_steps: int, 
         metrics: Optional[Dict[str, float]] = None
     ) -> None:
         """Thread-safe progress update."""
         with self._lock:
-            self.current_epoch = current_epoch
+            self.current_epoch = epoch
             self.current_step = current_step
             self.total_steps = total_steps
             
             if total_steps > 0:
-                epoch_progress = (current_epoch - 1) / self.total_epochs
-                step_progress = current_step / total_steps / self.total_epochs
-                self.progress_percentage = (epoch_progress + step_progress) * 100
+                self.progress_percentage = current_step / total_steps * 100
             
             if metrics:
                 self.metrics.update(metrics)
     
     def update_status(self, status: JobStatus, error_message: Optional[str] = None) -> None:
-        """Thread-safe status update."""
+        """Thread-safe status update; a cancelled job stays cancelled."""
         with self._lock:
+            if self.status == JobStatus.CANCELLED:
+                return
             self.status = status
             
             if status == JobStatus.RUNNING and not self.started_at:
@@ -113,30 +131,6 @@ class TrainingJob:
             
             if error_message:
                 self.error_message = error_message
-    
-    def add_log_entry(self, level: str, message: str, metrics: Optional[Dict[str, float]] = None) -> None:
-        """Add log entry to queue for WebSocket streaming - thread-safe."""
-        log_entry = TrainingLogEntry(
-            timestamp=datetime.now(timezone.utc),
-            level=level,
-            message=message,
-            step=self.current_step if self.current_step > 0 else None,
-            epoch=self.current_epoch if self.current_epoch > 0 else None,
-            metrics=metrics
-        )
-        
-        try:
-            # Non-blocking put - if queue is full, drop oldest entries
-            if self.log_queue.qsize() > 1000:  # Max 1000 log entries
-                try:
-                    self.log_queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
-            
-            self.log_queue.put_nowait(log_entry)
-        except asyncio.QueueFull:
-            # Queue full, ignore log entry to prevent blocking
-            pass
     
     def to_status_response(self) -> TrainingStatusResponse:
         """Convert to API response format - thread-safe."""
@@ -153,7 +147,8 @@ class TrainingJob:
             
             timing = None
             if self.started_at:
-                elapsed = (datetime.now(timezone.utc) - self.started_at).total_seconds()
+                end = self.completed_at or datetime.now(timezone.utc)
+                elapsed = (end - self.started_at).total_seconds()
                 remaining = None
                 
                 if self.progress_percentage > 0:
@@ -172,7 +167,7 @@ class TrainingJob:
                 progress=progress,
                 metrics=self.metrics.copy() if self.metrics else None,
                 timing=timing,
-                logs_url=f"/training/{self.job_id}/logs" if self.status != JobStatus.QUEUED else None,
+                logs_url=f"/training/train/{self.job_id}/logs" if self.status != JobStatus.QUEUED else None,
                 checkpoint_path=self.checkpoint_path,
                 error_message=self.error_message
             )
@@ -180,18 +175,21 @@ class TrainingJob:
 
 class TrainingService:
     """
-    Production-ready async training service with proper job management.
+    Runs fine-tuning jobs in the background, one process per job.
     
     Features:
     - Thread-safe job state management
     - Background task execution with proper resource cleanup
-    - WebSocket log streaming support
     - Webhook notifications for job completion
     - Integration with existing training module
     """
     
-    def __init__(self, http_client: httpx.AsyncClient):
+    def __init__(self, http_client: httpx.AsyncClient, jobs_dir: Optional[Path] = None):
         self.http_client = http_client
+        # One directory per job: training.log, progress.jsonl and checkpoints
+        self.jobs_dir = jobs_dir or settings.results_dir / "jobs"
+        self.command = [sys.executable, "-m", "agent_loop.models.training.qlora.qlora_finetune"]
+        self.poll_interval = 1.0  # seconds
         self.jobs: Dict[str, TrainingJob] = {}
         self.jobs_lock = Lock()
         
@@ -234,12 +232,9 @@ class TrainingService:
         if not Path(request.dataset_path).exists():
             raise ValueError(f"Dataset path does not exist: {request.dataset_path}")
         
-        # Create job instance
+        # Create job instance; building the options validates training_config
         job = TrainingJob(job_id, request)
-        
-        # Estimate training duration (rough heuristic)
-        epochs = request.training_config.get("epochs", 3)
-        estimated_minutes = epochs * 15  # ~15 minutes per epoch baseline
+        self._build_training_options(job)
         
         # Store job
         with self.jobs_lock:
@@ -248,16 +243,12 @@ class TrainingService:
         # Schedule background execution
         background_tasks.add_task(self._execute_training_job, job)
         
-        # Generate WebSocket URL if supported
-        websocket_url = f"ws://localhost:8000/ws/training/{job_id}"
-        
         logger.info(
             "Training job submitted",
             extra={
                 "job_id": job_id,
                 "base_model": request.base_model,
                 "dataset_path": request.dataset_path,
-                "estimated_minutes": estimated_minutes,
                 "experiment_name": request.experiment_name
             }
         )
@@ -266,10 +257,8 @@ class TrainingService:
             job_id=job_id,
             status=job.status.value,
             message="Training job submitted successfully",
-            estimated_duration_minutes=estimated_minutes,
             experiment_name=request.experiment_name,
-            created_at=job.created_at,
-            websocket_url=websocket_url
+            created_at=job.created_at
         )
     
     async def get_job_status(self, job_id: str) -> Optional[TrainingStatusResponse]:
@@ -290,7 +279,7 @@ class TrainingService:
         if not job:
             return False
         
-        if job.status in [JobStatus.COMPLETED, JobStatus.FAILED]:
+        if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
             return False
         
         job.update_status(JobStatus.CANCELLED)
@@ -347,40 +336,25 @@ class TrainingService:
             per_page=per_page
         )
     
-    async def get_job_logs_stream(self, job_id: str) -> AsyncGenerator[TrainingLogEntry, None]:
-        """Stream training logs via async generator for WebSocket."""
+    def read_job_logs(self, job_id: str, limit: int) -> Tuple[List[str], int]:
+        """Read the end of a job's log file.
+        
+        Returns:
+            The last `limit` lines and the total number of lines
+        """
         with self.jobs_lock:
             job = self.jobs.get(job_id)
         
-        if not job:
-            return
+        if not job or not job.logs_path or not Path(job.logs_path).exists():
+            return [], 0
         
-        try:
-            while True:
-                try:
-                    # Wait for log entry with timeout
-                    log_entry = await asyncio.wait_for(
-                        job.log_queue.get(), 
-                        timeout=1.0
-                    )
-                    yield log_entry
-                    
-                    # Stop streaming if job is completed
-                    if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
-                        break
-                        
-                except asyncio.TimeoutError:
-                    # Send heartbeat or check if job still exists
-                    if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
-                        break
-                    continue
-                    
-        except Exception as e:
-            logger.error(
-                "Error in log streaming",
-                extra={"job_id": job_id, "error": str(e)},
-                exc_info=True
-            )
+        last_lines: deque[str] = deque(maxlen=limit)
+        total = 0
+        with open(job.logs_path, encoding="utf-8", errors="replace") as log_file:
+            for line in log_file:
+                last_lines.append(line.rstrip("\n"))
+                total += 1
+        return list(last_lines), total
     
     async def _execute_training_job(self, job: TrainingJob) -> None:
         """
@@ -394,9 +368,6 @@ class TrainingService:
         - Resource cleanup
         """
         try:
-            job.update_status(JobStatus.RUNNING)
-            job.add_log_entry("INFO", f"Starting training job {job.job_id}")
-            
             # Run training in thread pool to avoid blocking event loop
             loop = asyncio.get_running_loop()
             
@@ -406,9 +377,11 @@ class TrainingService:
                 job
             )
             
+            if job.status == JobStatus.CANCELLED:
+                return
+            
             # Job completed successfully
             job.update_status(JobStatus.COMPLETED)
-            job.add_log_entry("INFO", f"Training job {job.job_id} completed successfully")
             
             # Send webhook notification if configured
             if job.request.webhook_url:
@@ -417,7 +390,6 @@ class TrainingService:
         except Exception as e:
             error_msg = f"Training failed: {str(e)}"
             job.update_status(JobStatus.FAILED, error_msg)
-            job.add_log_entry("ERROR", error_msg)
             
             logger.error(
                 "Training job failed",
@@ -434,97 +406,111 @@ class TrainingService:
     
     def _run_training_sync(self, job: TrainingJob) -> None:
         """
-        Synchronous training execution in thread pool.
+        Run the fine-tuning process of a job, from a worker thread, until it ends.
         
-        This integrates with the existing training module and provides
-        real-time progress updates via the job state.
+        The job state only holds what the process reports: nothing is estimated.
+        
+        Raises:
+            RuntimeError: If the process fails, with the last line it logged
         """
-        try:
-            # Import training module (avoid top-level imports for thread safety)
-            import sys
-            sys.path.append(str(Path(__file__).parent.parent.parent))
-            
-            from training.qlora_finetune import build_parser
-            
-            # Build training arguments from job request
-            args = self._build_training_args(job)
-            
-            # Set up checkpoint directory
-            checkpoint_dir = Path(f"/tmp/checkpoints/{job.job_id}")
-            checkpoint_dir.mkdir(parents=True, exist_ok=True)
-            job.checkpoint_path = str(checkpoint_dir)
-            
-            # Simulate training process with real progress updates
-            # In Sprint 2, this would call the actual QLoRA fine-tuning
-            epochs = job.request.training_config.get("epochs", 3)
-            steps_per_epoch = 100  # Simulated
-            
-            job.total_steps = epochs * steps_per_epoch
-            
-            for epoch in range(1, epochs + 1):
-                job.add_log_entry("INFO", f"Starting epoch {epoch}/{epochs}")
-                
-                for step in range(1, steps_per_epoch + 1):
-                    # Simulate training step
-                    time.sleep(0.1)  # Simulate computation time
-                    
-                    # Update progress
-                    current_step = (epoch - 1) * steps_per_epoch + step
-                    
-                    # Simulate loss decay
-                    loss = 1.0 - (current_step / job.total_steps) * 0.5
-                    lr = job.request.training_config.get("learning_rate", 2e-4)
-                    
-                    metrics = {
-                        "train_loss": round(loss, 4),
-                        "learning_rate": lr,
-                        "tokens_per_second": 250.0,
-                        "gpu_utilization": 85.0
-                    }
-                    
-                    job.update_progress(epoch, current_step, job.total_steps, metrics)
-                    
-                    # Log every 10 steps
-                    if step % 10 == 0:
-                        job.add_log_entry(
-                            "INFO",
-                            f"Epoch {epoch}/{epochs}, Step {step}/{steps_per_epoch}: "
-                            f"Loss={loss:.4f}, LR={lr:.2e}",
-                            metrics=metrics
-                        )
-                    
-                    # Check if job was cancelled
-                    if job.status == JobStatus.CANCELLED:
-                        job.add_log_entry("WARNING", "Training cancelled by user")
-                        return
-                
-                # Save checkpoint after each epoch
-                epoch_checkpoint = checkpoint_dir / f"epoch_{epoch}"
-                epoch_checkpoint.mkdir(exist_ok=True)
-                job.checkpoint_path = str(epoch_checkpoint)
-                
-                job.add_log_entry("INFO", f"Epoch {epoch} completed, checkpoint saved")
-            
-            job.add_log_entry("INFO", "Training completed successfully!")
-            
-        except Exception as e:
-            job.add_log_entry("ERROR", f"Training error: {str(e)}")
-            raise
+        if job.status == JobStatus.CANCELLED:
+            return
+        
+        job_dir = (self.jobs_dir / job.job_id).resolve()
+        job_dir.mkdir(parents=True, exist_ok=True)
+        log_path = job_dir / "training.log"
+        progress_path = job_dir / "progress.jsonl"
+        job.logs_path = str(log_path)
+        job.checkpoint_path = str(job_dir)
+        
+        command = [
+            *self.command,
+            *self._build_training_options(job),
+            f"--output-dir={job_dir}",
+            f"--progress-file={progress_path}",
+            "--no-rich",
+            "--no-wandb",
+        ]
+        
+        with open(log_path, "w", encoding="utf-8") as log_file:
+            process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT)
+            job.update_status(JobStatus.RUNNING)
+            try:
+                while True:
+                    try:
+                        process.wait(timeout=self.poll_interval)
+                        break
+                    except subprocess.TimeoutExpired:
+                        self._read_progress(job, progress_path)
+                        if job.status == JobStatus.CANCELLED:
+                            break
+            finally:
+                self._stop_process(process)
+        
+        self._read_progress(job, progress_path)
+        
+        if job.status != JobStatus.CANCELLED and process.returncode != 0:
+            last_lines, _ = self.read_job_logs(job.job_id, 1)
+            raise RuntimeError(
+                f"process ended with code {process.returncode}: {''.join(last_lines)}"
+            )
     
-    def _build_training_args(self, job: TrainingJob) -> Any:
-        """Build training arguments from job request."""
-        # This would convert the job request to training module arguments
-        # For now, return a simple object
-        class TrainingArgs:
-            def __init__(self):
-                self.base = job.request.base_model
-                self.data = Path(job.request.dataset_path)
-                self.resume = Path(job.request.resume_from_checkpoint) if job.request.resume_from_checkpoint else None
-                self.epochs = job.request.training_config.get("epochs", 3)
-                self.batch_size = job.request.training_config.get("batch_size", 4)
-                self.learning_rate = job.request.training_config.get("learning_rate", 2e-4)
-                
-        return TrainingArgs()
+    @staticmethod
+    def _stop_process(process: "subprocess.Popen[bytes]") -> None:
+        """Stop a process that is still running: politely, then for good."""
+        if process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    
+    @staticmethod
+    def _read_progress(job: TrainingJob, progress_path: Path) -> None:
+        """Update a job from the last complete line of its progress file."""
+        if not progress_path.exists():
+            return
+        
+        lines = progress_path.read_text(encoding="utf-8").split("\n")[:-1]
+        if lines:
+            entry = json.loads(lines[-1])
+            job.update_progress(
+                epoch=entry["epoch"] or 0.0,
+                current_step=entry["step"],
+                total_steps=entry["total_steps"],
+                metrics=entry["metrics"]
+            )
+    
+    def _build_training_options(self, job: TrainingJob) -> List[str]:
+        """Translate a job request into qlora_finetune.py options.
+        
+        Raises:
+            ValueError: If training_config has an unknown key or a value that is not a
+                positive number
+        """
+        request = job.request
+        options = [f"--data={Path(request.dataset_path).resolve()}"]
+        
+        if request.base_model in MODEL_CONFIGS:
+            options.append(f"--model-config={MODEL_CONFIGS[request.base_model]}")
+        else:
+            options += ["--model-config=custom", f"--model-name={request.base_model}"]
+        
+        for key, value in request.training_config.items():
+            if key not in TRAINING_OPTIONS:
+                raise ValueError(
+                    f"unknown training_config key '{key}' (known: {', '.join(TRAINING_OPTIONS)})"
+                )
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"training_config '{key}' must be a positive number")
+            options.append(f"{TRAINING_OPTIONS[key]}={value}")
+        
+        if request.resume_from_checkpoint:
+            options.append(f"--resume={request.resume_from_checkpoint}")
+        
+        return options
     
     async def _send_webhook_notification(self, job: TrainingJob, event: str) -> None:
         """Send webhook notification for job completion."""
@@ -577,18 +563,13 @@ class TrainingService:
         """Cleanup resources during app shutdown."""
         logger.info("Shutting down TrainingService")
         
-        # Cancel running jobs
+        # Cancel the jobs that are not over: their process stops at its next check
         with self.jobs_lock:
-            running_jobs = [
-                job for job in self.jobs.values() 
-                if job.status == JobStatus.RUNNING
-            ]
+            for job in self.jobs.values():
+                if job.status in [JobStatus.QUEUED, JobStatus.RUNNING]:
+                    job.update_status(JobStatus.CANCELLED)
         
-        for job in running_jobs:
-            job.update_status(JobStatus.CANCELLED)
-            job.add_log_entry("WARNING", "Training cancelled due to service shutdown")
-        
-        # Shutdown thread pool
-        self.executor.shutdown(wait=True, cancel_futures=True)
+        # Shutdown thread pool, without blocking the event loop
+        await asyncio.to_thread(self.executor.shutdown, wait=True, cancel_futures=True)
         
         logger.info("TrainingService shutdown completed")

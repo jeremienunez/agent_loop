@@ -31,7 +31,7 @@ from .models.schemas import ErrorResponse, RunAgentRequest, RunAgentResponse
 from .services.dependencies import initialize_services, cleanup_services, get_ollama_service
 from .services.ollama import OllamaService
 from .middleware.security import SecurityHeadersMiddleware, LoggingMiddleware, RateLimitingMiddleware
-from .routers import health, agents, ollama
+from .routers import health, agents, ollama, training
 
 # Configure structured logging
 structlog.configure(
@@ -155,7 +155,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         
         try:
             # Cleanup services
-            cleanup_services()
+            await cleanup_services()
             
             # Close HTTP client
             if http_client:
@@ -203,6 +203,8 @@ app.add_middleware(LoggingMiddleware)
 app.include_router(health.router)
 app.include_router(agents.router)
 app.include_router(ollama.router)
+if settings.training_api_enabled:
+    app.include_router(training.router)
 
 # Sprint 1 Compatibility Alias
 # Create /generate endpoint as an alias to /agents/run-agent

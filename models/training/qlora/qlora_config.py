@@ -4,6 +4,7 @@ QLoRA Configuration Module for Sprint 2
 Modern 4-bit quantization setup optimized for RTX 4090 24GB GPU.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional, Union, List, Dict, Any
 import torch
@@ -40,6 +41,7 @@ class QLoRAConfig:
     gradient_accumulation_steps: int = 4    # Effective batch size = 16
     warmup_steps: int = 100
     max_steps: int = 1000
+    num_train_epochs: Optional[float] = None  # When set, replaces max_steps
     learning_rate: float = 2e-4
     weight_decay: float = 0.001
     lr_scheduler_type: str = "cosine"
@@ -98,7 +100,8 @@ class QLoRAConfig:
             per_device_train_batch_size=self.per_device_train_batch_size,
             gradient_accumulation_steps=self.gradient_accumulation_steps,
             warmup_steps=self.warmup_steps,
-            max_steps=self.max_steps,
+            max_steps=-1 if self.num_train_epochs else self.max_steps,
+            num_train_epochs=self.num_train_epochs or 3.0,
             learning_rate=self.learning_rate,
             fp16=self.fp16,
             bf16=self.bf16,
@@ -118,6 +121,14 @@ class QLoRAConfig:
             report_to=self.report_to,
             run_name=f"qlora-{self.model_name.split('/')[-1]}",
         )
+    
+    def total_steps(self, num_examples: int) -> int:
+        """Number of optimizer steps of a run on `num_examples` examples."""
+        if not self.num_train_epochs:
+            return self.max_steps
+        batches = math.ceil(num_examples / self.per_device_train_batch_size)
+        steps_per_epoch = math.ceil(batches / self.gradient_accumulation_steps)
+        return math.ceil(steps_per_epoch * self.num_train_epochs)
     
     def setup_power_management(self) -> None:
         """Setup GPU power management for efficiency."""
