@@ -11,15 +11,21 @@ logger = structlog.get_logger(__name__)
 class OllamaService:
     """Service optimized for Ollama calls with performance monitoring and health checks."""
     
-    def __init__(self, base_url: str = "http://127.0.0.1:11434", http_client: Optional[httpx.AsyncClient] = None):
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:11434",
+        http_client: Optional[httpx.AsyncClient] = None,
+        model: str = "gemma3n:e2b"
+    ):
         """Initialize Ollama service.
         
         Args:
             base_url: Ollama API base URL
             http_client: Shared HTTP client for connection pooling
+            model: Model to run until set_model() changes it
         """
-        self.base_url = base_url
-        self.model = "gemma3n:e2b"
+        self.base_url = base_url.rstrip("/")
+        self.model = model
         self.http_client = http_client
         self.default_options = {
             "temperature": 0.7,
@@ -182,18 +188,16 @@ class OllamaService:
         if max_tokens is not None:
             options["num_predict"] = min(max_tokens, 4096)
         
-        # Construct prompt with system prompt if provided
-        full_prompt = prompt
-        if system_prompt:
-            full_prompt = f"<|system|>\n{system_prompt}\n<|user|>\n{prompt}\n<|assistant|>\n"
-        
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self.model,
-            "prompt": full_prompt,
+            "prompt": prompt,
             "options": options,
             "stream": False,  # Non-streaming mode for this implementation
             "keep_alive": "5m"  # ML004 Optimization: KV cache for 5 minutes
         }
+        if system_prompt:
+            # Ollama applies the chat template of the model itself
+            payload["system"] = system_prompt
         
         try:
             start_time = time.time()
