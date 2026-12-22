@@ -8,6 +8,7 @@ Ce script teste l'infrastructure Docker training complète :
 - Test des services training et monitoring
 - Validation des volumes et networks
 """
+from __future__ import annotations
 
 import asyncio
 import json
@@ -15,7 +16,6 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Dict, Any, Optional
-from __future__ import annotations
 import logging
 
 # Setup logging with new structure

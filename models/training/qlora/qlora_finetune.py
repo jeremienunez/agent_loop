@@ -5,6 +5,7 @@ Modern 4-bit quantization fine-tuning with SFTTrainer and advanced optimizations
 
 Type-safe QLoRA fine-tuning pipeline with enhanced error handling and logging.
 """
+from __future__ import annotations
 
 import argparse
 import json
@@ -13,7 +14,6 @@ import logging
 import time
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple, Union
-from __future__ import annotations
 
 import torch
 import wandb

@@ -1,15 +1,19 @@
 """Typer CLI entry-point regroupant les commandes courantes.
 
 Exemples :
-    python cli.py training mix-datasets *.jsonl --out-dir data_mix
-    python cli.py training finetune --data train.jsonl
-    python cli.py inference serve --host 0.0.0.0 --port 8000
+    agent-loop training mix-datasets *.jsonl --out-dir data_mix
+    agent-loop training finetune --data train.jsonl
+    agent-loop inference serve --host 0.0.0.0 --port 8000
+
+`python cli.py ...` fonctionne aussi une fois le projet installé (`pip install -e .`).
 """
-import subprocess
+from __future__ import annotations
+
 import logging
+import subprocess
+import sys
 from pathlib import Path
 from typing import List, Optional
-from __future__ import annotations
 
 import typer
 
@@ -19,6 +23,9 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+# Repository root: scripts and logs are resolved from here, not from a fixed home
+PROJECT_ROOT = Path(__file__).resolve().parent
 
 app = typer.Typer(
     name="agent-loop",
@@ -32,23 +39,26 @@ app.add_typer(inference_app, name="inference")
 
 
 @training_app.command("mix-datasets")
-def mix_datasets_cmd(datasets: List[Path], out_dir: Path) -> None:
+def mix_datasets_cmd(
+    datasets: List[Path] = typer.Argument(..., help="JSONL datasets to merge"),
+    out_dir: Path = typer.Option(..., "--out-dir", help="Directory for train.jsonl and val.jsonl"),
+) -> None:
     """Thin wrapper around training.mix_datasets script."""
-    script_path = Path("/home/jerem/agent_loop/models/training/mix_datasets.py")
+    script_path = PROJECT_ROOT / "models" / "training" / "mix_datasets.py"
     if not script_path.exists():
         typer.echo(f"Error: Script not found at {script_path}", err=True)
         raise typer.Exit(1)
     
-    subprocess.run(["python", str(script_path), "--out-dir", str(out_dir), *map(str, datasets)], check=True)
+    subprocess.run([sys.executable, str(script_path), "--out-dir", str(out_dir), *map(str, datasets)], check=True)
 
 
 @training_app.command("finetune")
 def finetune(
-    data: Path, 
+    data: Path = typer.Option(..., "--data", help="Training dataset"),
     resume: Optional[Path] = typer.Option(None, help="Resume from checkpoint path")
 ) -> None:
     """Start QLoRA fine-tuning with the specified dataset."""
-    script_path = Path("/home/jerem/agent_loop/models/training/qlora/qlora_finetune.py")
+    script_path = PROJECT_ROOT / "models" / "training" / "qlora" / "qlora_finetune.py"
     if not script_path.exists():
         typer.echo(f"Error: Training script not found at {script_path}", err=True)
         raise typer.Exit(1)
@@ -57,7 +67,7 @@ def finetune(
         typer.echo(f"Error: Dataset file not found at {data}", err=True)
         raise typer.Exit(1)
     
-    cmd = ["python", str(script_path), "--data", str(data)]
+    cmd = [sys.executable, str(script_path), "--data", str(data)]
     if resume:
         if not resume.exists():
             typer.echo(f"Error: Resume checkpoint not found at {resume}", err=True)
@@ -76,13 +86,13 @@ def serve(
     workers: int = typer.Option(1, help="Number of worker processes")
 ) -> None:
     """Start the FastAPI inference server."""
-    app_path = "models.inference.app:app"
+    app_path = "agent_loop.models.inference.app:app"
     
     # Setup logging directory
-    log_dir = Path("/home/jerem/agent_loop/models/logs")
+    log_dir = PROJECT_ROOT / "models" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     
-    cmd = ["uvicorn", app_path, "--host", host, "--port", str(port)]
+    cmd = [sys.executable, "-m", "uvicorn", app_path, "--host", host, "--port", str(port)]
     
     if reload:
         cmd.append("--reload")
@@ -102,13 +112,18 @@ def version() -> None:
     typer.echo("Enhanced ML pipeline with modern Python standards")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Console-script entry point (`agent-loop`)."""
     try:
         app()
     except KeyboardInterrupt:
         typer.echo("\nOperation cancelled by user.")
-        raise typer.Exit(130)
+        sys.exit(130)
     except Exception as e:
         logger.error(f"CLI error: {e}")
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
