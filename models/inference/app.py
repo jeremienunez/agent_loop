@@ -26,6 +26,7 @@ from prometheus_client import (
 )
 
 # Import our modular components
+from agent_loop.models.core.settings import settings
 from .models.schemas import ErrorResponse, RunAgentRequest, RunAgentResponse
 from .services.dependencies import initialize_services, cleanup_services, get_ollama_service
 from .services.ollama import OllamaService
@@ -192,11 +193,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Security middleware (order matters!)
-# TODO: Fix middleware typing issues - these need to be rewritten as proper ASGI middleware
-# app.add_middleware(SecurityHeadersMiddleware)
-# app.add_middleware(RateLimitingMiddleware, requests_per_minute=60)
-# app.add_middleware(LoggingMiddleware)
+# Security middleware (order matters!): the last one added runs first, so that a request
+# refused by the rate limit still gets the security headers and a correlation ID
+app.add_middleware(RateLimitingMiddleware, requests_per_minute=settings.rate_limit_per_minute)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(LoggingMiddleware)
 
 # Include routers with proper prefixes
 app.include_router(health.router)
