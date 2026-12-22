@@ -14,6 +14,7 @@ Author: Test Automator
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import json
@@ -201,7 +202,7 @@ This is a test document compiled in Docker.
             
             # In actual CI, this would run; here we validate the command structure
             assert 'docker' in docker_cmd[0]
-            assert 'texlive/texlive' in docker_cmd
+            assert any(arg.startswith('texlive/texlive:') for arg in docker_cmd)
             assert 'pdflatex' in docker_cmd
     
     def test_docker_volume_mounting(self, latex_docker_env):
@@ -261,7 +262,7 @@ class TestGitHubActionsIntegration:
         
         essential_steps = [
             'checkout',  # Should checkout code
-            'setup',     # Should set up LaTeX environment
+            'set up',    # Should set up LaTeX environment
             'validate',  # Should validate LaTeX
             'compile'    # Should compile documentation
         ]

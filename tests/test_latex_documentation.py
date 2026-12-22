@@ -14,6 +14,7 @@ Author: Test Automator
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
@@ -31,6 +32,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from docs.latex.scripts.extract_bibliography import (
+    ProductionBibliographyExtractor,
     extract_bibliography_from_text,
     main as extract_bibliography_main
 )
@@ -219,20 +221,19 @@ class TestBibliographyExtraction:
         # Should handle gracefully, might return empty or attempt parsing
         assert isinstance(entries, list), "Should return a list even for malformed input"
     
-    @patch('pathlib.Path.mkdir')
-    @patch('builtins.open')
-    def test_bibliography_main_function(self, mock_open, mock_mkdir):
+    def test_bibliography_main_function(self, tmp_path, monkeypatch):
         """Test the main function of bibliography extraction script."""
-        mock_file = MagicMock()
-        mock_open.return_value.__enter__.return_value = mock_file
+        output_dir = tmp_path / "bibliography"
+        monkeypatch.setenv("OUTPUT_DIR", str(output_dir))
         
         # Should execute without errors
         extract_bibliography_main()
         
-        # Verify file operations
-        mock_mkdir.assert_called()
-        mock_open.assert_called()
-        mock_file.write.assert_called()
+        # Verify the file it writes: directory created, four samples, no temporary file left
+        content = (output_dir / "references.bib").read_text(encoding="utf-8")
+        assert content.count("\n@") == 4
+        assert "title={Deep Learning}" in content
+        assert [f.name for f in output_dir.iterdir()] == ["references.bib"]
 
 
 # ============================================================================
@@ -390,6 +391,7 @@ class TestLatexCompilation:
             # Use draft mode for syntax checking only
             result = subprocess.run(
                 ["pdflatex", "-interaction=nonstopmode", "-draftmode", temp_file],
+                cwd=tempfile.gettempdir(),
                 capture_output=True,
                 text=True,
                 timeout=20
@@ -433,6 +435,14 @@ Citation test \cite{sample2023}.
         doc_file = sources_dir / "test_bib.tex"
         doc_file.write_text(doc_content)
         
+        # LaTeX lists the citations in the .aux file, which BibTeX then reads
+        subprocess.run(
+            ["pdflatex", "-interaction=nonstopmode", "test_bib.tex"],
+            cwd=sources_dir,
+            capture_output=True,
+            timeout=30
+        )
+        
         # Test BibTeX processing
         result = subprocess.run(
             ["bibtex", "test_bib"],
@@ -442,9 +452,8 @@ Citation test \cite{sample2023}.
             timeout=15
         )
         
-        # BibTeX might fail due to missing .aux file, but should recognize .bib format
-        if result.returncode != 0 and "couldn't open auxiliary file" not in result.stderr:
-            pytest.fail(f"BibTeX processing failed: {result.stderr}")
+        assert result.returncode == 0, f"BibTeX processing failed: {result.stdout}"
+        assert "Doe" in (sources_dir / "test_bib.bbl").read_text()
 
 
 # ============================================================================
@@ -597,6 +606,14 @@ class TestCIIntegration:
         result = subprocess.run(["which", "python3"], capture_output=True, timeout=5)
         assert result.returncode == 0, "Basic shell commands should work"
     
+    def test_committed_sources_are_not_corrupted(self):
+        """The committed template held control characters in place of "\\b" and "\\a"."""
+        sources = Path(__file__).parent.parent / "docs" / "latex" / "sources"
+        for tex_file in sources.glob("*.tex"):
+            content = tex_file.read_text(encoding="utf-8")
+            assert not re.search(r"[\x00-\x08\x0b-\x1f]", content), tex_file.name
+            assert r"\begin{document}" in content
+    
     def test_error_reporting_format(self, mock_latex_env):
         """Test that errors are reported in CI-friendly format."""
         # Create a Makefile target that will fail
@@ -714,8 +731,10 @@ class TestPerformanceAndResources:
         """Test memory usage during bibliography extraction."""
         import tracemalloc
         
-        # Large sample for memory testing
-        large_sample = "1. Sample reference entry.\n" * 10000
+        # Large sample for memory testing: the most references the extractor accepts
+        large_sample = "".join(
+            f"{i}. Author {i}. {'A long title ' * 30}{i}. Journal {i}, 2020.\n" for i in range(1, 1001)
+        )
         
         tracemalloc.start()
         
@@ -729,6 +748,14 @@ class TestPerformanceAndResources:
         assert peak_mb < 100, f"Memory usage {peak_mb:.1f}MB is too high"
         
         print(f"Bibliography extraction memory usage: {peak_mb:.1f}MB peak")
+        assert len(entries) == 1000
+    
+    def test_too_many_references_are_refused(self):
+        """Above its limit the extractor stops instead of processing the input."""
+        too_many = "".join(f"{i}. Author. Title. Journal, 2020.\n" for i in range(1, 1002))
+        
+        with pytest.raises(RuntimeError, match="Too many references: 1001 > 1000"):
+            extract_bibliography_from_text(too_many)
 
 
 # ============================================================================
@@ -740,19 +767,25 @@ class TestErrorHandlingAndEdgeCases:
     
     def test_missing_dependencies_handling(self, mock_latex_env):
         """Test graceful handling of missing LaTeX dependencies."""
-        # Test when LaTeX is not available
-        with patch('subprocess.run') as mock_run:
-            mock_run.side_effect = FileNotFoundError("pdflatex not found")
-            
-            result = subprocess.run(
-                ["make", "setup"],
-                cwd=mock_latex_env,
-                capture_output=True,
-                text=True
-            )
-            
-            # Should handle missing dependencies gracefully
-            # (Actual behavior depends on Makefile implementation)
+        # Only the commands the target needs, so that LaTeX is missing even where it is installed
+        commands_dir = mock_latex_env / "commands"
+        commands_dir.mkdir()
+        for command in ["bash", "sh", "mkdir", "which"]:
+            (commands_dir / command).symlink_to(shutil.which(command))
+        shutil.rmtree(mock_latex_env / "figures")
+        
+        result = subprocess.run(
+            [shutil.which("make"), "setup"],
+            cwd=mock_latex_env,
+            env={"PATH": str(commands_dir)},
+            capture_output=True,
+            text=True
+        )
+        
+        # Should fail and say what to install, after creating the directories
+        assert result.returncode != 0
+        assert "pdflatex not found" in result.stderr
+        assert (mock_latex_env / "figures").is_dir()
     
     def test_invalid_latex_content_handling(self, mock_latex_env):
         """Test handling of invalid LaTeX content."""
@@ -771,27 +804,21 @@ class TestErrorHandlingAndEdgeCases:
         content = doc_file.read_text()
         assert r"\invalid_command" in content, "Should contain invalid command"
     
-    def test_filesystem_permission_errors(self, mock_latex_env):
-        """Test handling of filesystem permission errors."""
-        # Make directory read-only
-        build_dir = mock_latex_env / "build"
-        original_mode = build_dir.stat().st_mode
+    def test_filesystem_errors(self, mock_latex_env):
+        """Test handling of an output directory that cannot be written."""
+        # A file stands where the directory should be. Read-only permissions would not
+        # stop root, which CI containers run as
+        blocked = mock_latex_env / "build" / "not_a_directory"
+        blocked.write_text("")
+        extractor = ProductionBibliographyExtractor()
         
-        try:
-            build_dir.chmod(0o444)  # Read-only
-            
-            # Try to write to read-only directory
-            test_file = build_dir / "test.txt"
-            
-            try:
-                test_file.write_text("test")
-                pytest.fail("Should not be able to write to read-only directory")
-            except PermissionError:
-                pass  # Expected behavior
-                
-        finally:
-            # Restore permissions
-            build_dir.chmod(original_mode)
+        async def extract_and_save():
+            entries = await extractor.extract_references("1. Author. Title. Journal, 2020.")
+            await extractor.save_bibliography(entries, blocked / "references.bib")
+        
+        with pytest.raises(RuntimeError, match="Failed to save bibliography"):
+            asyncio.run(extract_and_save())
+        assert blocked.read_text() == ""
     
     def test_large_bibliography_handling(self):
         """Test handling of very large bibliography files."""
